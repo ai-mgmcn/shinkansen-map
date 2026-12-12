@@ -1,0 +1,15 @@
+node_modules
+dist
+coverage
+*.tmp
+.env
+data-raw
+
+# Daily data is served from a separate data site; a local run may write it here for development only.
+public/data/timetable.json
+public/data/timetable-*.json
+public/data/status.json
+public/data/delays.json
+.wrangler
+.DS_Store
+*.log

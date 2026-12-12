@@ -1,0 +1,19 @@
+# Runs on every pull request and push: types, unit tests with the coverage gate and the build.
+# (The daily timetable is not in this repo: the page reads it from the data site.)
+# The browser tests (npm run test:e2e) are slow and need a real Chrome, so they are run locally, not here.
+# Inactive until this repo is pushed to GitHub.
+name: ci
+on:
+  pull_request:
+  push: { branches: [main] }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run coverage
+      - run: npm run build

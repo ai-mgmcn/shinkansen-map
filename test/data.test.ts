@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest';
+import {
+  loadDelays, loadJson, loadNetwork, loadStatus, parseNetwork, parseStatus, parseTimetable, type FetchLike,
+} from '../src/data';
+
+const goodNet = {
+  source: 'osm',
+  generatedAt: '2026-01-01T00:00:00Z',
+  lines: [{
+    id: 'L', name: 'N', nameEn: 'N', color: '#fff', length: 10,
+    livery: { upper: '#fff', lower: '#fff', stripe: '#00f' },
+    path: [[0, 0], [1, 1]],
+    stations: [{ name: 'A', lng: 0, lat: 0, dist: 0 }, { name: 'B', lng: 1, lat: 1, dist: 10 }],
+  }],
+};
+const goodTT = {
+  source: 's', updatedAt: '2026-01-01T00:00:00Z', illustrative: true,
+  trains: [{ id: 't', line: 'L', dir: 'down', name: 'T', stops: [{ station: 'A', arr: 0, dep: 1 }] }],
+};
+const goodStatus = { source: 's', updatedAt: '2026-01-01T00:00:00Z', lines: [{ line: 'L', kind: 'delay' }] };
+
+const ok = (body: unknown): FetchLike => async () => ({ ok: true, status: 200, json: async () => body });
+const fail = (status: number): FetchLike => async () => ({ ok: false, status, json: async () => ({}) });
+const clone = <T>(v: T): any => JSON.parse(JSON.stringify(v));
+const withLine = (patch: Record<string, unknown>) => ({ ...goodNet, lines: [{ ...goodNet.lines[0], ...patch }] });
+
+describe('loadJson', () => {
+  it('returns parsed JSON on success', async () => {
+    expect(await loadJson('/x', ok({ a: 1 }))).toEqual({ a: 1 });
+  });
+  it('throws with the HTTP status on failure', async () => {
+    await expect(loadJson('/x', fail(404))).rejects.toThrow('HTTP 404');
+  });
+  it('uses global fetch by default', async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ z: 1 }) })) as unknown as typeof fetch;
+    try {
+      expect(await loadJson('/y')).toEqual({ z: 1 });
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+describe('parseNetwork', () => {
+  it('accepts a valid network', () => {
+    expect(parseNetwork(goodNet).lines).toHaveLength(1);
+  });
+  const bad: [string, unknown, string][] = [
+    ['non-object', 5, 'not an object'],
+    ['null', null, 'not an object'],
+    ['missing source', { ...goodNet, source: 1 }, 'missing source'],
+    ['missing generatedAt', { ...goodNet, generatedAt: undefined }, 'missing generatedAt'],
+    ['no lines', { ...goodNet, lines: [] }, 'non-empty array'],
+    ['lines not array', { ...goodNet, lines: {} }, 'non-empty array'],
+    ['line not object', { ...goodNet, lines: [1] }, 'invalid line'],
+    ['line missing id', withLine({ id: 1 }), 'invalid line'],
+    ['line missing name', withLine({ name: undefined }), 'invalid line'],
+    ['line missing colour', withLine({ color: 3 }), 'invalid line'],
+    ['line missing length', withLine({ length: '10' }), 'invalid line'],
+    ['livery missing', withLine({ livery: undefined }), 'invalid livery'],
+    ['livery not an object', withLine({ livery: 'red' }), 'invalid livery'],
+    ['livery colour not a string', withLine({ livery: { upper: 1, lower: '#fff', stripe: '#fff' } }), 'invalid livery'],
+    ['livery stripe missing', withLine({ livery: { upper: '#fff', lower: '#fff' } }), 'invalid livery'],
+    ['path not array', withLine({ path: 'x' }), 'invalid path'],
+    ['path too short', withLine({ path: [[0, 0]] }), 'invalid path'],
+    ['path point malformed', withLine({ path: [[0, 0], [1]] }), 'invalid path'],
+    ['path point not numeric', withLine({ path: [[0, 0], ['1', 2]] }), 'invalid path'],
+    ['stations not array', withLine({ stations: null }), 'at least 2 stations'],
+    ['too few stations', withLine({ stations: [{ name: 'A', lng: 0, lat: 0, dist: 0 }] }), 'at least 2 stations'],
+    ['station not object', withLine({ stations: [1, 2] }), 'invalid station'],
+    ['station bad name', withLine({ stations: [{ name: 1, lng: 0, lat: 0, dist: 0 }, { name: 'B', lng: 0, lat: 0, dist: 0 }] }), 'invalid station'],
+    ['station bad lng', withLine({ stations: [{ name: 'A', lng: '0', lat: 0, dist: 0 }, { name: 'B', lng: 0, lat: 0, dist: 0 }] }), 'invalid station'],
+    ['station bad lat', withLine({ stations: [{ name: 'A', lng: 0, lat: null, dist: 0 }, { name: 'B', lng: 0, lat: 0, dist: 0 }] }), 'invalid station'],
+    ['station bad dist', withLine({ stations: [{ name: 'A', lng: 0, lat: 0 }, { name: 'B', lng: 0, lat: 0, dist: 0 }] }), 'invalid station'],
+  ];
+  it.each(bad)('rejects: %s', (_n, input, msg) => {
+    expect(() => parseNetwork(input)).toThrow(msg);
+  });
+});
+
+describe('tunnels and viaducts', () => {
+  const good: [number, number][] = [[10, 20], [30, 40]];
+  it('are kept on a line and on a through route when they are pairs of numbers, from < to', () => {
+    const net = parseNetwork(withLine({ tunnels: good, viaducts: [[0, 5]] }));
+    expect(net.lines[0]!.tunnels).toEqual(good);
+    expect(net.lines[0]!.viaducts).toEqual([[0, 5]]);
+    const route = { id: 'a+b', path: [[0, 0], [1, 1]], stations: [{ name: 'x' }, { name: 'y' }], tunnels: good };
+    expect(parseTimetable({ ...clone(goodTT), routes: [route] }).routes![0]!.tunnels).toEqual(good);
+  });
+  it('are optional: a file without them is fine', () => {
+    expect(parseNetwork(goodNet).lines[0]).not.toHaveProperty('tunnels');
+  });
+  it('a malformed entry is dropped, and a malformed list is removed, instead of refusing the whole file (they only decorate the drawing)', () => {
+    const net = parseNetwork(withLine({ tunnels: [[10, 20], [30], ['a', 'b'], [9, 3], 'x', null], viaducts: 'nope' }));
+    expect(net.lines[0]!.tunnels).toEqual([[10, 20]]);
+    expect(net.lines[0]).not.toHaveProperty('viaducts');
+    expect(parseNetwork(withLine({ tunnels: [[5, 1]] })).lines[0]).not.toHaveProperty('tunnels');
+  });
+});
+
+describe('parseTimetable routes', () => {
+  const route = { id: 'a+b', path: [[0, 0], [1, 1]], stations: [{ name: 'x' }, { name: 'y' }] };
+  const withRoutes = (routes: unknown) => ({ ...clone(goodTT), routes });
+  it('accepts through routes and works without them', () => {
+    expect(parseTimetable(withRoutes([route])).routes).toHaveLength(1);
+    expect(parseTimetable(clone(goodTT)).routes).toBeUndefined();
+  });
+  it('rejects malformed routes', () => {
+    expect(() => parseTimetable(withRoutes('nope'))).toThrow(/routes must be an array/);
+    for (const bad of [{ ...route, id: 3 }, { ...route, path: [[0, 0]] }, { ...route, path: [[0, 'x'], [1, 1]] }, { ...route, stations: [{ name: 'x' }] }, null]) {
+      expect(() => parseTimetable(withRoutes([bad]))).toThrow(/invalid route/);
+    }
+  });
+});
+
+describe('parseTimetable', () => {
+  it('accepts a valid timetable', () => {
+    expect(parseTimetable(goodTT).trains).toHaveLength(1);
+  });
+  const mut = (f: (t: any) => void) => {
+    const t = clone(goodTT);
+    f(t);
+    return t;
+  };
+  const bad: [string, unknown, string][] = [
+    ['non-object', 'x', 'not an object'],
+    ['missing source', mut((t) => delete t.source), 'missing source'],
+    ['missing updatedAt', mut((t) => (t.updatedAt = 1)), 'missing updatedAt'],
+    ['missing illustrative flag', mut((t) => delete t.illustrative), 'illustrative flag'],
+    ['trains not array', mut((t) => (t.trains = 'x')), 'trains must be an array'],
+    ['train not object', mut((t) => (t.trains = [null])), 'invalid train'],
+    ['train missing id', mut((t) => delete t.trains[0].id), 'invalid train'],
+    ['train missing line', mut((t) => (t.trains[0].line = 5)), 'invalid train'],
+    ['train missing name', mut((t) => delete t.trains[0].name), 'invalid train'],
+    ['bad direction', mut((t) => (t.trains[0].dir = 'sideways')), 'invalid direction'],
+    ['stops not array', mut((t) => (t.trains[0].stops = 1)), 'stops must be an array'],
+    ['stop not object', mut((t) => (t.trains[0].stops = [1])), 'invalid stop'],
+    ['stop bad station', mut((t) => (t.trains[0].stops[0].station = 1)), 'invalid stop'],
+    ['stop bad arr', mut((t) => (t.trains[0].stops[0].arr = '0')), 'invalid stop'],
+    ['stop bad dep', mut((t) => (t.trains[0].stops[0].dep = null)), 'invalid stop'],
+  ];
+  it.each(bad)('rejects: %s', (_n, input, msg) => {
+    expect(() => parseTimetable(input)).toThrow(msg);
+  });
+  it('accepts both directions', () => {
+    const t = clone(goodTT);
+    t.trains[0].dir = 'up';
+    expect(parseTimetable(t).trains[0]!.dir).toBe('up');
+  });
+});
+
+describe('parseStatus', () => {
+  it('accepts a valid status', () => {
+    expect(parseStatus(goodStatus).lines).toHaveLength(1);
+  });
+  it('accepts an optional since timestamp', () => {
+    const s = { ...goodStatus, lines: [{ line: 'L', kind: 'suspended', since: '2026-01-01T01:00:00Z' }] };
+    expect(parseStatus(s).lines[0]!.since).toBe('2026-01-01T01:00:00Z');
+  });
+  const bad: [string, unknown, string][] = [
+    ['non-object', 'x', 'not an object'],
+    ['missing source', { ...goodStatus, source: 1 }, 'missing source'],
+    ['missing updatedAt', { ...goodStatus, updatedAt: undefined }, 'missing updatedAt'],
+    ['lines not array', { ...goodStatus, lines: null }, 'lines must be an array'],
+    ['line not object', { ...goodStatus, lines: [1] }, 'invalid line'],
+    ['line missing name', { ...goodStatus, lines: [{ kind: 'delay' }] }, 'invalid line'],
+    ['line kind not string', { ...goodStatus, lines: [{ line: 'L', kind: 3 }] }, 'invalid line'],
+    ['line kind unknown', { ...goodStatus, lines: [{ line: 'L', kind: 'weird' }] }, 'invalid line'],
+    ['since not a string', { ...goodStatus, lines: [{ line: 'L', kind: 'suspended', since: 5 }] }, 'invalid since'],
+    ['at not a string', { ...goodStatus, lines: [{ line: 'L', kind: 'delay', at: 5 }] }, 'invalid at'],
+    ['at not a date', { ...goodStatus, lines: [{ line: 'L', kind: 'delay', at: 'earlier' }] }, 'invalid at'],
+    ['since not a date', { ...goodStatus, lines: [{ line: 'L', kind: 'suspended', since: 'yesterday-ish' }] }, 'invalid since'],
+  ];
+  it.each(bad)('rejects: %s', (_n, input, msg) => {
+    expect(() => parseStatus(input)).toThrow(msg);
+  });
+});
+
+describe('loaders', () => {
+  it('load and validate the network', async () => {
+    expect((await loadNetwork('/n', ok(goodNet))).source).toBe('osm');
+  });
+  it('propagate errors for the required files', async () => {
+    await expect(loadNetwork('/n', fail(500))).rejects.toThrow();
+    await expect(loadNetwork('/n', ok({}))).rejects.toThrow();
+  });
+  it('loads a valid status', async () => {
+    expect((await loadStatus('/s', ok(goodStatus))).lines).toHaveLength(1);
+  });
+  it('degrades to an empty status on HTTP failure or invalid content (status is optional)', async () => {
+    const a = await loadStatus('/s', fail(500));
+    expect(a).toMatchObject({ source: 'unavailable', lines: [] });
+    expect((await loadStatus('/s', ok({ nope: true }))).lines).toEqual([]);
+  });
+});
+
+describe('loadDelays', () => {
+  const file = { updatedAt: '2026-11-25T05:40:00Z', trains: { t1: { delayMin: 5, reports: 3 } } };
+  it('reads a delays file', async () => {
+    expect((await loadDelays('/d', ok(file)))?.trains.t1).toEqual({ delayMin: 5, reports: 3 });
+  });
+  it('is null when there is no file, a failing server, or a broken file', async () => {
+    expect(await loadDelays('/d', fail(404))).toBeNull();
+    expect(await loadDelays('/d', ok({ nope: true }))).toBeNull();
+    expect(await loadDelays('/d', (() => Promise.reject(new Error('offline'))) as FetchLike)).toBeNull();
+  });
+});
+
+describe('schemaVersion and suspended sections', () => {
+  it('accepts a file without a version, and one the page understands', () => {
+    expect(parseTimetable(goodTT).trains).toBeDefined();
+    expect(parseTimetable({ ...goodTT, schemaVersion: 1 }).schemaVersion).toBe(1);
+  });
+  it('refuses a newer or malformed version instead of misreading it', () => {
+    for (const v of [2, 0, 1.5, '1', null]) expect(() => parseTimetable({ ...goodTT, schemaVersion: v })).toThrow(/schemaVersion/);
+  });
+  it('status entries may name a section; other types are refused', () => {
+    expect(parseStatus({ ...goodStatus, lines: [{ line: 'L', kind: 'suspended', from: 'A', to: 'B' }] }).lines[0]).toMatchObject({ from: 'A', to: 'B' });
+    expect(() => parseStatus({ ...goodStatus, lines: [{ line: 'L', kind: 'suspended', from: 3 }] })).toThrow('invalid from');
+    expect(() => parseStatus({ ...goodStatus, lines: [{ line: 'L', kind: 'suspended', to: {} }] })).toThrow('invalid to');
+  });
+});

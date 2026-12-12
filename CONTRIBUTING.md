@@ -59,7 +59,7 @@ OpenStreetMap helps everybody and is usually the best fix.
 ## Pull requests
 
 - One topic per PR; explain the *why*.
-- CI runs types, unit tests with the coverage gate and the build. It does not run the browser tests: run `npm run test:e2e` locally when you touch what is on screen.
+- CI runs types, unit tests with the coverage gate and the build, and then the browser tests (`npm run test:e2e`, in the Chrome that the GitHub runner has; allow several minutes). Run them locally too when you touch what is on screen, so you do not wait for CI to find out.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 
 By contributing you agree your work is released under the [MIT License](LICENSE).

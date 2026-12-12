@@ -88,7 +88,7 @@ The daily files are not in this repo. The page reads them from the address in `V
 npm run dev            # http://localhost:5173
 npm test               # unit tests
 npm run coverage       # coverage gate: 95% (src/main.ts is DOM glue and is excluded)
-npm run test:e2e       # browser tests in real Chrome (set CHROME_PATH if it is not the macOS default)
+npm run test:e2e       # browser tests in real Chrome (set CHROME_PATH if it is not the macOS default); CI runs them too
 npm run build          # type-check + production build into dist/
 
 node scripts/fetch-osm.mjs         # line geometry and stations: OSM -> data-raw/ (git-ignored)

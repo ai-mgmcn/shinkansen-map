@@ -1,6 +1,7 @@
-# Runs on every pull request and push: types, unit tests with the coverage gate and the build.
+# Runs on every pull request and push: types, unit tests with the coverage gate and the build (job `test`),
+# then, only when that passes, the browser tests in the Chrome that the runner already has (job `e2e`).
 # (The daily timetable is not in this repo: the page reads it from the data site.)
-# The browser tests (npm run test:e2e) are slow and need a real Chrome, so they are run locally, not here.
+# The browser tests draw with software WebGL (see the launch flags in e2e/app.e2e.test.ts), which is slow: expect several minutes.
 name: ci
 on:
   pull_request:
@@ -16,3 +17,17 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run coverage
       - run: npm run build
+  e2e:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CHROME_PATH: /usr/bin/google-chrome # installed on the runner image; nothing is downloaded
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: $CHROME_PATH --version # fails here, with a clear reason, if the image ever loses Chrome
+      - name: Browser tests (one automatic retry for a test that fails once)
+        run: npm run test:e2e -- --retry=1

@@ -21,5 +21,7 @@ Ideas and known gaps. 🟢 = good first issue. Nothing here is a promise.
 
 ## Project
 
+- 🟡 Move to MapLibre GL 6: `import * as maplibregl from 'maplibre-gl'` makes it compile and the unit tests pass, but 7 browser tests fail (the trains are not found by `queryRenderedFeatures`). Needs a look at what changed, and a check with the real tiles.
+
 - Screenshots in more languages in the README.
 - More browser-test coverage for the phone layout.

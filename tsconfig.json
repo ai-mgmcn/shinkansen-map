@@ -6,7 +6,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "lib": ["ES2022", "DOM"],
-    "types": ["vite/client", "geojson"],
+    "types": ["vite/client", "geojson", "node"],
     "skipLibCheck": true
   },
   "include": ["src", "test"]

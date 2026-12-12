@@ -39,7 +39,7 @@ async function waitForServer() {
 }
 
 beforeAll(async () => {
-  server = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], { stdio: 'ignore', env: { ...process.env, VITE_REPORT_URL: REPORT_URL } });
+  server = spawn('npx', ['vite', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'ignore', env: { ...process.env, VITE_REPORT_URL: REPORT_URL } });
   await waitForServer();
   browser = await chromium.launch({
     executablePath: CHROME,
@@ -1900,7 +1900,8 @@ describe('the data on a separate site', () => {
   let server2: ChildProcess;
 
   beforeAll(async () => {
-    server2 = spawn('npx', ['vite', '--port', String(PORT2), '--strictPort'], { stdio: 'ignore', env: { ...process.env, VITE_DATA_URL: DATA } });
+    server2 = spawn('npx', ['vite', '--port', String(PORT2), '--strictPort', '--bypass-lock'], // Vite 8 refuses a second dev server for the same project unless told otherwise
+       { stdio: 'ignore', env: { ...process.env, VITE_DATA_URL: DATA } });
     for (let i = 0; i < 80; i++) {
       try {
         if ((await fetch(`http://localhost:${PORT2}/`)).ok) return;

@@ -17,7 +17,7 @@ Looking for something to work on? See [ROADMAP.md](ROADMAP.md); items marked ðŸŸ
 
 ```bash
 git clone <your fork> && cd shinkansen-map
-npm install
+npm install                    # Node 22.12 or newer
 cp e2e/fixtures/timetable.json public/data/timetable.json   # a demo timetable so the page has trains (git-ignored)
 npm run dev            # http://localhost:5173
 npm test               # unit tests

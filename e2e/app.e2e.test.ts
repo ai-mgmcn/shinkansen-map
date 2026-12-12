@@ -988,6 +988,30 @@ describe('time bar', () => {
     await page.close();
   });
 
+  it.each([[60, 150], [600, 40]])('the camera keeps up with the train when the replay runs x%i', async (speed, tolerance) => {
+    const page = await open('#trip=tokaido-down-1430', null);
+    await page.click('#tb-time');
+    await page.locator('#tb-slider').fill('53400'); // 14:50, the train is on its way
+    await page.click(`[data-speed="${speed}"]`);
+    // The train is where the timetable says, and it moves kilometres a second: it must stay in the middle of what the panel leaves free.
+    const off = () =>
+      page.evaluate(() => {
+        const app = (window as any).__app;
+        const pad = app.padding() as { top: number; bottom: number; left: number; right: number };
+        const box = document.getElementById('map')!.getBoundingClientRect();
+        const p = app.map.project(app.meLngLat());
+        const cx = (pad.left + (box.width - pad.right)) / 2;
+        const cy = (pad.top + (box.height - pad.bottom)) / 2;
+        return Math.hypot(p.x - cx, p.y - cy);
+      });
+    await page.waitForTimeout(1500);
+    for (let i = 0; i < 6; i++) {
+      await expect.poll(off, { timeout: 4000, message: `x${speed}` }).toBeLessThan(tolerance);
+      await page.waitForTimeout(400);
+    }
+    await page.close();
+  });
+
   it('runs faster when a speed is picked', async () => {
     const page = await open('', null);
     await page.click('#tb-time');
@@ -1605,7 +1629,7 @@ describe('the credit', () => {
     tt.date = '2026-11-25';
     tt.source = 'SOURCE-SITE-NAME 2026-11-25'; // present in the data file, never shown
     for (const [locale, now, maps] of [['ja-JP', '静的に生成した時刻表です。最新の状況とは異なる場合があります。', '地図: OpenStreetMap contributors · OpenFreeMap · MapLibre GL'], ['en-US', 'A statically generated timetable. It may not be the latest.', 'Map: OpenStreetMap contributors · OpenFreeMap · MapLibre GL'], ['zh-CN', '静态生成的时刻表，可能不是最新状态。', '地图：OpenStreetMap contributors · OpenFreeMap · MapLibre GL']] as const) {
-      const warning = { 'ja-JP': '警告: 商用目的では使用しないでください。', 'en-US': 'Warning: do not use this for commercial purposes.', 'zh-CN': '警告：请勿用于商业用途。' }[locale];
+      const warning = { 'ja-JP': '⚠️ 警告: このページのデータを商用目的で使用しないでください。本プロジェクトは学習および個人の趣味のためのものです。', 'en-US': '⚠️ Warning: do not use the data on this page for commercial purposes. This project is for study and personal hobby use only.', 'zh-CN': '⚠️ 警告：请勿将本页面的数据用于商业用途。本项目仅供学习和个人兴趣爱好使用。' }[locale];
       const page = await open('', NOW, undefined, locale, { timetable: JSON.stringify(tt) });
       await expect.poll(() => page.locator('.data-credit >> nth=0').textContent(), { timeout: 4000 }).toBe(now);
       expect(await page.locator('.data-credit >> nth=1').textContent()).toBe(maps);

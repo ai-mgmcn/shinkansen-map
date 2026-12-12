@@ -143,7 +143,7 @@ export function renderStopList(info: TripInfo, line: NetLine, delayMin = 0, expa
   return `<div class="stops-h"><span>${e(title)}</span>${toggle}</div><ol class="stops" aria-label="${e(title)}">${items.join('')}</ol>`;
 }
 
-/** The notes under the panel: the day of the timetable, that it is static, the open-source map credit and the non-commercial warning (details folded). */
+/** The notes under the panel: the day of the timetable, that it is static, the open-source map credit (details folded) and, last, the non-commercial warning. */
 export function renderSourceNote(illustrative: boolean, statusSource: string, date?: string): string {
   const warn = illustrative ? `<div class="demo">${e(tr('note.demo'))}</div>` : '';
   return (
@@ -151,12 +151,12 @@ export function renderSourceNote(illustrative: boolean, statusSource: string, da
     (date ? `<div class="data-date">${e(tr('note.date', { date }))}</div>` : '') +
     `<div class="data-credit">${e(tr('note.static'))}</div>` +
     `<div class="data-credit">${e(tr('note.maps'))}</div>` +
-    `<div class="data-warning" role="note">${e(tr('note.warning'))}</div>` +
     `<details><summary>${e(tr('note.title'))}</summary>` +
     `<div>${e(tr('note.status', { s: statusSource }))}</div>` +
     `<div>${e(tr('note.estimate'))}</div>` +
     `<div>${e(tr('note.osm'))}</div>` +
-    '</details>'
+    '</details>' +
+    `<div class="data-warning" role="note">${e(tr('note.warning'))}</div>`
   );
 }
 

@@ -1,0 +1,14 @@
+# Update pull requests, once a month and grouped so they do not pile up.
+# CI (types, unit tests with the coverage gate, build) runs on each one. It does not run the browser tests:
+# before merging a map / build-tool bump (maplibre-gl, vite, vitest, playwright-core) run `npm run test:e2e` locally.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

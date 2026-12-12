@@ -1,6 +1,24 @@
 {
   "name": "shinkansen-map",
   "version": "0.1.0",
+  "description": "3D map of Shinkansen trains in Japan, estimated from the timetable (not live GPS)",
+  "license": "MIT",
+  "keywords": [
+    "shinkansen",
+    "maplibre",
+    "japan",
+    "railway",
+    "3d-map",
+    "openstreetmap"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ai-mgmcn/shinkansen-map.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ai-mgmcn/shinkansen-map/issues"
+  },
+  "homepage": "https://github.com/ai-mgmcn/shinkansen-map#readme",
   "private": true,
   "type": "module",
   "scripts": {

@@ -17,6 +17,7 @@ import { dataBaseUrl, jstDate, loadBestTimetable, type LoadedTimetable } from '.
 import { REFRESH_EVERY_MS, needsReload, statusChanged } from './refresh';
 import { startupErrorHtml, startupLang } from './startup';
 import type { Network, StatusFile } from './types';
+import { followPlan } from './follow';
 import { motionMs } from './motion';
 import { departuresAt, nearGuide, nearestStations, searchStations, searchTrains, walkMinutes } from './search';
 import { MODEL_ZOOM, buildTrainModel, crossScale, isModelVisible, signOf } from './train';
@@ -533,9 +534,12 @@ function tick() {
       meLabel.textContent = info.suspended ? tr('me.halted') : info.phase === 'stopped' ? tr('me.stopped') : tr('me.here');
     }
     // Do not keep dragging the camera for a train that is not moving.
-    if (!info.suspended && $<HTMLInputElement>('follow').checked && Date.now() - lastFollow > 1500) {
+    const plan = !info.suspended && $<HTMLInputElement>('follow').checked ? followPlan(clock.speed(), Date.now() - lastFollow) : null;
+    if (plan) {
       lastFollow = Date.now();
-      map.easeTo({ center: [m.lng, m.lat], duration: motion(1400), easing: (t) => t, ...clearOfPanel() });
+      const camera = { center: [m.lng, m.lat] as [number, number], ...clearOfPanel() };
+      if (plan.duration === 0) map.jumpTo(camera);
+      else map.easeTo({ ...camera, duration: motion(plan.duration), easing: (t) => t });
     }
   } else {
     model = null;

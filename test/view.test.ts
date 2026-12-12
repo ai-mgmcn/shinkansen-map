@@ -198,14 +198,16 @@ describe('renderSourceNote', () => {
     expect(html.indexOf('<details>')).toBeLessThan(html.indexOf('運行情報: ST')); // the status line is inside the fold
     expect(html.indexOf('<details>')).toBeGreaterThan(html.indexOf('data-credit')); // the static note and map credit stay outside it
   });
-  it('always shows the non-commercial warning, outside the fold, in every language', () => {
-    const want = { ja: '商用目的では使用しないでください', en: 'do not use this for commercial purposes', zh: '请勿用于商业用途' } as const;
+  it('always shows the non-commercial warning, last and outside the fold, in every language', () => {
+    const want = { ja: 'このページのデータを商用目的で使用しないでください。本プロジェクトは学習および個人の趣味のためのものです。', en: 'do not use the data on this page for commercial purposes. This project is for study and personal hobby use only.', zh: '请勿将本页面的数据用于商业用途。本项目仅供学习和个人兴趣爱好使用。' } as const;
     for (const lang of ['ja', 'en', 'zh'] as const) {
       setLang(lang);
       for (const illustrative of [true, false]) {
         const html = renderSourceNote(illustrative, 'ST');
         expect(html, lang).toContain(want[lang]);
-        expect(html.indexOf('data-warning'), lang).toBeLessThan(html.indexOf('<details>'));
+        expect(html.indexOf('data-warning'), lang).toBeGreaterThan(html.indexOf('</details>')); // the very last thing
+        expect(html.trim().endsWith('</div>'), lang).toBe(true);
+        expect(html, lang).toContain('⚠️');
       }
     }
     setLang('ja');

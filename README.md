@@ -1,55 +1,78 @@
-# Shinkansen 3D
+<div align="center">
 
-A 3D map of the Shinkansen lines in service. Pick a **line → departure station → departure time**, or search
-for a train, and the map follows that one train with a "you are here" marker. Zoom in and every train becomes a
-3D model with a floating label (which train, where it is, what is next). The UI is in Japanese, English and Chinese.
+# 🚄 Shinkansen 3D
 
-[![Shinkansen 3D demo: picking a line, a station and a time, following one train, zooming in to the 3D models, and the tunnel stretches](docs/demo.gif)](docs/demo.gif)
+**A 3D map of the Shinkansen, from Hokkaido to Kyushu.**<br>
+Pick a train and watch it run, with a "you are here" marker, through tunnels, past stations, in 3D.
+
+[![CI](https://github.com/ai-mgmcn/shinkansen-map/actions/workflows/ci.yml/badge.svg)](https://github.com/ai-mgmcn/shinkansen-map/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)
+![MapLibre GL](https://img.shields.io/badge/MapLibre-GL-396CB2)
+![UI](https://img.shields.io/badge/UI-日本語%20·%20English%20·%20中文-lightgrey)
+![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
+
+**[▶ Live demo](https://shinkansen-map.pages.dev)** · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+
+<a href="docs/demo.gif"><img src="docs/demo.gif" width="760" alt="Shinkansen 3D demo: picking a line, a station and a time, following one train through a tunnel, zooming in to the 3D models, replaying faster, and showing every train"></a>
+
+</div>
 
 > **Positions are estimates computed from the timetable, not GPS.** A train is shown where the timetable says it
-> should be at that moment. If it is really late, correct it with the delay buttons (see below).
+> should be at that moment. If it is really late, correct it with the delay buttons.
 
-> **Warning: do not use this for commercial purposes.**
+## ✨ Highlights
 
-## Features
+| | |
+|---|---|
+| 🎯 **Follow one train** | Pick **line → departure station → departure time**, or search for a train; the camera follows it. |
+| 🚆 **3D trains** | Zoom in and every train is a 3D model with a floating label: which train, where it is, what is next. |
+| 🔀 **Through trains** | A Hakata → Tokyo train is one train on one route, not two. |
+| 🕳️ **Tunnels and viaducts** | Tunnel stretches are dashed and the train is drawn faint inside; the card says "in a tunnel" or "on a viaduct". |
+| ⏱️ **Replay the day** | A time bar from ×1 to ×3600, and back to live. The camera keeps up at every speed. |
+| ⏳ **Delays and suspensions** | Correct one train's delay by hand; a suspended line or section stops only the trains that use it. |
+| 🔎 **Search** | By service name in any language (`のぞみ`, `nozomi`, `希望`), number (`101`) or end station. |
+| 📍 **Stations near me** | The next trains at the closest station. The location is used in the browser only, never sent. |
+| 🌐 **Three languages** | 日本語 · English · 中文. |
+| 📱 **Phones and offline** | A bottom sheet on phones; installable; the last data works without a network. |
+| ♿ **Accessible** | Keyboard focus, labelled controls, `prefers-reduced-motion` respected. |
 
-- **Follow a train** or **show all trains** (moving dots, 3D models when zoomed in, floating info labels).
-- **Through trains** (e.g. Hakata → Tokyo) are one train on one route, not two.
-- **Search** by service name in any language (`のぞみ`, `nozomi`, `希望`), number (`101`), or an end station.
-- **Stations near me**: the next trains at the closest station (location is used in the browser only, never sent).
-- **Time bar**: replay the day (×1 … ×3600) or return to live.
-- **Delay adjustment**: only the train you correct moves. Your setting is kept for the day on your device.
-  (Delays confirmed by several users shown to everyone are planned, not available yet: `docs/crowd-delays.md`.)
-- **Suspensions**, whole line or just a section ("A to B"), freeze only the trains that use it, where they were when it began.
-- **Reports** (a delay or a suspended section, shared with other users): **not available yet**. There is no reports server, so the map has no report box (`docs/crowd-delays.md`).
-- **Stale timetable guard**: if the timetable is not for today, only trains that run every day are shown, with a warning.
-- **Tunnels and viaducts**: tunnel stretches are dashed, and the train card says when the train is in a tunnel or on a viaduct.
-- **Left open**: a page that stays open picks up a new day, a newly published timetable and changed line status by itself.
-- **Phones**: compact top bar and a bottom sheet. **Offline**: installable; the last data is used without a network.
-- Accessible: keyboard focus outlines, labelled controls, `prefers-reduced-motion` respected.
+Also: a timetable that is not for today is flagged and only the trains that run every day are shown; a page left open picks up a new day,
+a newly published timetable and changed line status by itself.
 
-## How the position works
+Not available yet: shared delay / suspension reports from other users (there is no reports server, so the map has no report box; see [`docs/crowd-delays.md`](docs/crowd-delays.md)).
 
-- Track and stations come from OpenStreetMap (`public/data/network.json`, © OpenStreetMap contributors, ODbL).
+## 🚀 Try it locally
+
+```bash
+git clone https://github.com/ai-mgmcn/shinkansen-map.git && cd shinkansen-map
+npm install
+cp e2e/fixtures/timetable.json public/data/timetable.json   # a demo timetable, so there are trains to see (git-ignored)
+npm run dev                                                 # http://localhost:5173
+```
+
+With the demo timetable the page says "Demo timetable, not the real one". Real daily files are read from the address in `VITE_DATA_URL`
+(see [Data files](#-data-files)).
+
+## 🧭 How the position works
+
+- **Track and stations** come from OpenStreetMap (`public/data/network.json`, © OpenStreetMap contributors, ODbL).
   Where OSM has a gap in the track the line is joined across it (a stretch the data really lacks, at most a kilometre,
   is bridged with a short straight line); the build prints a warning for any leg it cannot follow along the track.
-  Tunnels and viaducts come from the same data (`tunnel` / `bridge` tags): tunnels are drawn dashed and the train is drawn
-  faint inside them, and the train card says "in a tunnel" / "on a viaduct". OSM does not tag every viaduct, so a viaduct
+- **Tunnels and viaducts** come from the same data (`tunnel` / `bridge` tags). OSM does not tag every viaduct, so a viaduct
   can be missing; a tunnel mark is reliable.
-- The timetable (`timetable.json`) is a statically generated timetable of the day. It is produced and checked
+- **The timetable** (`timetable.json`) is a statically generated timetable of one day. It is produced and checked
   (direction, speeds, station order, train numbers, through routes) outside this repo, which only displays it.
-- Position = f(JST clock, timetable). Reloading shows where the train is *now*. A delay of *d* minutes means the
-  train is where the timetable had it *d* minutes ago. The chosen trip is kept in the URL (`#trip=…`).
-- Line status (delay/suspension) comes from `status.json`. A file older
-  than a day (by the time the operator issued it, `at`) is ignored rather than shown as current; a notice also says when it
-  was issued. Only a suspension issued within the last two hours stops trains on the map.
-- The timetable is for **one day**. About 80% of trains run every day; the rest are date-specific (extra trains,
-  weekend-only). See `docs/timetable-days.md`.
+- **Position = f(JST clock, timetable).** Reloading shows where the train is *now*. A delay of *d* minutes means the
+  train is where the timetable had it *d* minutes ago. The chosen trip is kept in the address (`#trip=…`).
+- **Line status** (delay / suspension) comes from `status.json`. A file older than a day is ignored rather than shown as current;
+  a notice says when it was issued. Only a suspension issued within the last two hours stops trains on the map.
+- The timetable is for **one day**. About 80% of trains run every day; the rest are date-specific. See [`docs/timetable-days.md`](docs/timetable-days.md).
 
-## Data files
+## 📂 Data files
 
 The daily files are not in this repo. The page reads them from the address in `VITE_DATA_URL` at build time
-(unset = the `public/data/` folder next to the page, git-ignored, for local development). Formats: `src/types.ts`.
+(unset = the `public/data/` folder next to the page, git-ignored, for local development). Formats: [`src/types.ts`](src/types.ts).
 
 | File | What it is |
 |---|---|
@@ -59,51 +82,46 @@ The daily files are not in this repo. The page reads them from the address in `V
 | `status.json` | Line status |
 | `delays.json` | Optional: delays confirmed by several users (absent = none) |
 
-## Commands
+## 🛠️ Commands
 
-```
-npm install
-npm run dev                  # http://localhost:5173
-npm test                     # unit tests
-npm run coverage             # coverage gate: 95% (src/main.ts is DOM glue and is excluded)
-npm run test:e2e             # browser tests in real Chrome (set CHROME_PATH if not the macOS default)
-npm run build                # type-check + production build into dist/
+```bash
+npm run dev            # http://localhost:5173
+npm test               # unit tests
+npm run coverage       # coverage gate: 95% (src/main.ts is DOM glue and is excluded)
+npm run test:e2e       # browser tests in real Chrome (set CHROME_PATH if it is not the macOS default)
+npm run build          # type-check + production build into dist/
 
-node scripts/fetch-osm.mjs         # line geometry and stations: OSM -> data-raw/ (gitignored)
+node scripts/fetch-osm.mjs         # line geometry and stations: OSM -> data-raw/ (git-ignored)
 node scripts/fetch-structures.mjs  # which stretches are tunnels or viaducts: OSM -> data-raw/ (one request)
 npx tsx scripts/build-network.ts   # -> public/data/network.json (warns where the track data has a gap)
 ```
 
-The track is drawn from OpenStreetMap, so it is only as good as the data there: pieces of track that stop a few metres short of
-each other are joined, and a stretch the data really lacks (at most a kilometre) is bridged with a straight line, never a
-whole leg. The build prints a warning for every leg it could not follow along the track. Tunnels are drawn dashed and the cars
-inside them faint; a viaduct is marked in the train card (the line itself stays on the ground of the map).
+The track is drawn from OpenStreetMap, so it is only as good as the data there. Pieces of track that stop a few metres short of
+each other are joined; a stretch the data really lacks (at most a kilometre) is bridged with a straight line, never a whole leg.
 
-## Deploying
+## 🚢 Deploying
 
-It is a static site. See `docs/deployment.md` (hosting options, headers, the data files).
+It is a static site: serve `dist/`. See [`docs/deployment.md`](docs/deployment.md) (hosting options, headers, the data files).
 
-## Other docs
+## 🤝 Contributing
 
-- `docs/crowd-delays.md`: how shared delay reports work and the `delays.json` contract.
-- `docs/timetable-days.md`: how the timetable varies by day and how this project copes.
-- `docs/community-rfc.md`: a draft for discussing a fully dynamic version with the community.
+Bug reports, track and station fixes, translations and ideas are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and
+[ROADMAP.md](ROADMAP.md) (🟢 = good first issue). Security problems: see [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
-Tile style: OpenFreeMap (no API key). Map: MapLibre GL.
-Livery colours are approximate and not checked against official specifications.
+More docs: [`docs/crowd-delays.md`](docs/crowd-delays.md) (planned shared reports and the `delays.json` contract),
+[`docs/timetable-days.md`](docs/timetable-days.md) (how the timetable varies by day),
+[`docs/community-rfc.md`](docs/community-rfc.md) (a draft for discussing a fully dynamic version).
 
-## Reports (not available yet)
-
-Shared delay and suspended-section reports need a server, and there is none at the moment. The map is complete without it: it only
-talks to one when built with `VITE_REPORT_URL`, and shows no report box otherwise. `docs/crowd-delays.md` describes the planned contract.
-
-## License
+## 📜 Credits and license
 
 The code is under the [MIT License](LICENSE).
 
 `public/data/network.json` (the track and stations) is derived from OpenStreetMap and stays under the
 [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/), © OpenStreetMap contributors; keep that credit if you reuse it.
-Map tiles and styles come from OpenFreeMap / OpenStreetMap and MapLibre GL is BSD-licensed; their credits are shown on the page.
-Positions on the map are estimates from a timetable, not live GPS.
+Map tiles and styles come from [OpenFreeMap](https://openfreemap.org) / OpenStreetMap and [MapLibre GL](https://maplibre.org) is BSD-licensed; their credits are shown on the page.
+More in [THIRD_PARTY.md](THIRD_PARTY.md). Livery colours are approximate and not checked against official specifications.
 
-**Warning: do not use this for commercial purposes.**
+---
+
+> ⚠️ **Warning: do not use the data shown on this page for commercial purposes. This project is for study and personal hobby use only.**
+> (The code itself is under the MIT License, above; this is about the data.)

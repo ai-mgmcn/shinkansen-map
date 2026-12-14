@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { indexLine } from '../src/position';
 import {
-  departuresFrom,
   formatDuration,
   formatHm,
-  nextDepartureIndex,
   parseTripHash,
   routeFeatures,
   routePath,
@@ -28,45 +26,6 @@ const tt: Timetable = {
     fixtureTrain({ id: 'other-line', line: 'M' }),
   ],
 };
-
-describe('departuresFrom', () => {
-  it('lists departures from a station in time order with their destination', () => {
-    const d = departuresFrom(tt, 'L', 'A');
-    expect(d.map((x) => x.train.id)).toEqual([train.id, 'later']);
-    expect(d[0]).toMatchObject({ dep: 1000, dest: 'C' });
-  });
-  it('uses the departure time at that station, not at the origin', () => {
-    const d = departuresFrom(tt, 'L', 'B');
-    expect(d.map((x) => x.dep)).toEqual([1560, 1560].map((v) => v)); // down and up both leave B at 1560
-    expect(d.map((x) => x.dest).sort()).toEqual(['A', 'C']);
-  });
-  it('excludes trains that terminate at the station', () => {
-    expect(departuresFrom(tt, 'L', 'C').map((x) => x.train.id)).toEqual([fixtureUpTrain().id]);
-  });
-  it('ignores other lines and stations a train does not call at', () => {
-    expect(departuresFrom(tt, 'M', 'A')).toHaveLength(1);
-    expect(departuresFrom(tt, 'L', 'Nowhere')).toEqual([]);
-  });
-  it('breaks ties by train id for a stable order', () => {
-    const d = departuresFrom(tt, 'L', 'B');
-    expect(d.map((x) => x.train.id)).toEqual([...d.map((x) => x.train.id)].sort());
-  });
-});
-
-describe('nextDepartureIndex', () => {
-  const deps = departuresFrom(tt, 'L', 'A');
-  it('is the first departure at or after now', () => {
-    expect(nextDepartureIndex(deps, 0)).toBe(0);
-    expect(nextDepartureIndex(deps, 1000)).toBe(0);
-    expect(nextDepartureIndex(deps, 1001)).toBe(1);
-  });
-  it('points at the last one when everything has departed', () => {
-    expect(nextDepartureIndex(deps, 99999)).toBe(deps.length - 1);
-  });
-  it('is -1 for an empty list', () => {
-    expect(nextDepartureIndex([], 0)).toBe(-1);
-  });
-});
 
 describe('tripInfo', () => {
   it('is waiting before departure, with the origin as the next stop', () => {
@@ -302,19 +261,6 @@ describe('tripInfo marker', () => {
   it('sits at the origin before departure and at the destination after arrival', () => {
     expect(tripInfo(train, idx, 900)!.marker).toMatchObject({ lng: 139, dist: 0 });
     expect(tripInfo(train, idx, 2500)!.marker!.lng).toBeCloseTo(140, 6);
-  });
-});
-
-describe('departuresFrom for through trains', () => {
-  const through = { ...fixtureTrain(), id: 'thru', line: 'L+M', lines: ['L', 'M'] };
-  const t2: Timetable = { ...tt, trains: [through] };
-  it('lists a through train under each of its lines', () => {
-    expect(departuresFrom(t2, 'L', 'A').map((d) => d.train.id)).toEqual(['thru']);
-    expect(departuresFrom(t2, 'M', 'A').map((d) => d.train.id)).toEqual(['thru']);
-    expect(departuresFrom(t2, 'Z', 'A')).toEqual([]);
-  });
-  it('reports its real last stop as the destination', () => {
-    expect(departuresFrom(t2, 'L', 'A')[0]!.dest).toBe('C');
   });
 });
 

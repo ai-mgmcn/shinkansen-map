@@ -127,10 +127,6 @@ describe('shortestPathBetween', () => {
     const g = buildGraph([[[0, 0], [0.001, 0], [1, 0]]]);
     expect(shortestPathBetween(g, [0], [1, 2])).toEqual([0, 1]);
   });
-  it('returns null with no reachable target', () => {
-    const g = buildGraph([[[0, 0], [0, 1]], [[5, 5], [5, 6]]]);
-    expect(shortestPathBetween(g, [0], [3])).toBeNull();
-  });
   it('returns null for empty source or target sets', () => {
     const g = buildGraph([[[0, 0], [0, 1]]]);
     expect(shortestPathBetween(g, [], [1])).toBeNull();

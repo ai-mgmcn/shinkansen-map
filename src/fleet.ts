@@ -117,12 +117,6 @@ export function nearestTrains(s: FleetSnapshot, centre: { lng: number; lat: numb
   return [...s.trains].sort((a, b) => d2(a) - d2(b)).slice(0, Math.max(0, max));
 }
 
-/** Button caption, e.g. "全列車 123". */
-export function fleetLabel(s: FleetSnapshot | null, on: boolean): string {
-  if (!on || !s) return tr('fleet.show');
-  return tr('fleet.count', { n: s.trains.length });
-}
-
 /** One-line summary shown while the fleet is on. */
 export function fleetSummary(s: FleetSnapshot): string {
   const parts = [tr('fleet.moving', { n: s.moving })];

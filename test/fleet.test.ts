@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HALTED_COLOR, fleetGeoJSON, fleetLabel, fleetSnapshot, fleetSummary, nearestTrains, trainTag } from '../src/fleet';
+import { HALTED_COLOR, fleetGeoJSON, fleetSnapshot, fleetSummary, nearestTrains, trainTag } from '../src/fleet';
 import { setLang } from '../src/i18n';
 import { renderTrainTag } from '../src/view';
 import { indexLine } from '../src/position';
@@ -179,13 +179,6 @@ describe('nearestTrains', () => {
 describe('labels', () => {
   const snap = fleetSnapshot(tt([run('a', 'L', NOW_SEC - 300), run('b', 'M', NOW_SEC - 300)]), indices, none, NOW);
 
-  it('invites the user to show trains when it is off or there is no data', () => {
-    expect(fleetLabel(snap, false)).toBe('全列車を表示');
-    expect(fleetLabel(null, true)).toBe('全列車を表示');
-  });
-  it('shows the live count when on', () => {
-    expect(fleetLabel(snap, true)).toBe('全列車 2');
-  });
   it('summarises moving, halted and unknown trains, omitting zeros', () => {
     expect(fleetSummary({ trains: [], moving: 5, halted: 0, unknown: 0 })).toBe('走行中 5');
     expect(fleetSummary({ trains: [], moving: 5, halted: 2, unknown: 0 })).toBe('走行中 5 ・ 停止 2');

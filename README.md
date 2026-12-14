@@ -3,18 +3,18 @@
 # 🚄 Shinkansen 3D
 
 **A 3D map of the Shinkansen, from Hokkaido to Kyushu.**<br>
-Pick a train and watch it run, with a "you are here" marker, through tunnels, past stations, in 3D.
+Every train on the map, moving. Tap one and watch it run through tunnels, past stations, in 3D.
 
 [![CI](https://github.com/ai-mgmcn/shinkansen-map/actions/workflows/ci.yml/badge.svg)](https://github.com/ai-mgmcn/shinkansen-map/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)
+![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6)
 ![MapLibre GL](https://img.shields.io/badge/MapLibre-GL-396CB2)
 ![UI](https://img.shields.io/badge/UI-日本語%20·%20English%20·%20中文-lightgrey)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
 
 **[▶ Live demo](https://shinkansen-map.pages.dev)** · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
-<a href="docs/demo.gif"><img src="docs/demo.gif" width="760" alt="Shinkansen 3D demo: picking a line, a station and a time, following one train through a tunnel, zooming in to the 3D models, replaying faster, and showing every train"></a>
+<a href="docs/demo.gif"><img src="docs/demo.gif" width="760" alt="Shinkansen 3D demo: every train on the national map, a line filter, a station's departure board, following one train in 3D, and replaying the day faster from the clock"></a>
 
 </div>
 
@@ -25,16 +25,17 @@ Pick a train and watch it run, with a "you are here" marker, through tunnels, pa
 
 | | |
 |---|---|
-| 🎯 **Follow one train** | Pick **line → departure station → departure time**, or search for a train; the camera follows it. |
+| 🗾 **Every train at a glance** | The map opens on the whole country with every train moving. A line filter is there if you want one line only. |
+| 🎯 **Tap a train or a station** | Tap a train to follow it. Tap a station (or search for one) to see the next trains leaving it, on every line, like the board in the station. |
 | 🚆 **3D trains** | Zoom in and every train is a 3D model with a floating label: which train, where it is, what is next. |
 | 🔀 **Through trains** | A Hakata → Tokyo train is one train on one route, not two. |
 | 🕳️ **Tunnels and viaducts** | Tunnel stretches are dashed and the train is drawn faint inside; the card says "in a tunnel" or "on a viaduct". |
-| ⏱️ **Replay the day** | A time bar from ×1 to ×3600, and back to live. The camera keeps up at every speed. |
+| ⏱️ **Replay the day** | Tap the clock: pick a time, play it from ×1 to ×3600, or go back to live. The camera keeps up at every speed. |
 | ⏳ **Delays and suspensions** | Correct one train's delay by hand; a suspended line or section stops only the trains that use it. |
 | 🔎 **Search** | By service name in any language (`のぞみ`, `nozomi`, `希望`), number (`101`) or end station. |
-| 📍 **Stations near me** | The next trains at the closest station. The location is used in the browser only, never sent. |
+| 📍 **Stations near me** | Opens the board of the closest station, with the distance and the walk. The location is used in the browser only, never sent. |
 | 🌐 **Three languages** | 日本語 · English · 中文. |
-| 📱 **Phones and offline** | A bottom sheet on phones; installable; the last data works without a network. |
+| 📱 **Phones and offline** | A bottom sheet on phones, down to 320 px wide; installable; the last data works without a network. |
 | ♿ **Accessible** | Keyboard focus, labelled controls, `prefers-reduced-motion` respected. |
 
 Also: a timetable that is not for today is flagged and only the trains that run every day are shown; a page left open picks up a new day,

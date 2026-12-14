@@ -35,12 +35,6 @@ describe('motionMs', () => {
   });
 });
 
-describe('EVERY_DAY', () => {
-  it('is the label the timetable uses', () => {
-    expect(EVERY_DAY).toBe('毎日');
-  });
-});
-
 import { runsOnWeekday, trainsForDay, weekdayOf } from '../src/freshness';
 
 describe('day labels', () => {

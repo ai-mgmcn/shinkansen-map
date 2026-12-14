@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import type { Timetable } from '../src/types';
 
@@ -48,6 +48,13 @@ beforeAll(async () => {
   });
 });
 
+// A test that fails stops before its page.close(): a page left open keeps drawing trains and slows every test after it.
+const pages = new Set<Page>();
+afterEach(async () => {
+  for (const p of pages) if (!p.isClosed()) await p.close();
+  pages.clear();
+});
+
 afterAll(async () => {
   await browser?.close();
   server?.kill();
@@ -60,6 +67,7 @@ type Reports = { body: any; device: string | undefined }[];
 
 async function open(path = '', at: Date | null = NOW, status?: StatusBody, locale = 'ja-JP', opts: OpenOptions = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: opts.viewport ?? { width: 1440, height: 900 }, locale });
+  pages.add(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   (page as Page & { errors: string[] }).errors = errors;
@@ -84,9 +92,30 @@ async function open(path = '', at: Date | null = NOW, status?: StatusBody, local
   await page.route('**/data/status.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(status ?? { source: 'test', updatedAt: '2026-11-25T05:40:00Z', lines: [] }) }));
   if (at) await page.clock.setFixedTime(at); // null = use the real, moving clock
   await page.goto(URL_ + path);
-  // 'attached', not visible: with a #trip hash the picker (and its chips) is deliberately hidden.
-  await page.waitForSelector('#chips .chip', { state: 'attached' });
+  // 'attached', not visible: with a #trip hash the home view (and its line filter) is deliberately hidden.
+  await page.waitForSelector('#filter .chip', { state: 'attached' });
   return page;
+}
+
+/** Search for a station and open its departure board, as a visitor would. */
+async function openBoard(page: Page, station: string) {
+  await page.fill('#search', station);
+  await page.click(`#search-results [data-hit-station="${station}"]`);
+  await page.waitForSelector('#board-body .board-h');
+}
+
+/** Tap the map where a station is (zoomed in on it, so it is the only thing under the finger). */
+async function tapStation(page: Page, station: string, zoom = 11) {
+  const at = await page.evaluate(async ([n, z]) => {
+    const app = (window as any).__app;
+    const ll = app.stationLngLat(n);
+    app.map.jumpTo({ center: [ll.lng, ll.lat], zoom: z });
+    await new Promise((r) => app.map.once('idle', r));
+    const box = document.getElementById('map')!.getBoundingClientRect();
+    const pt = app.map.project([ll.lng, ll.lat]);
+    return { x: box.left + pt.x, y: box.top + pt.y };
+  }, [station, zoom] as const);
+  await page.mouse.click(at.x, at.y);
 }
 
 const errorsOf = (p: Page) => (p as Page & { errors: string[] }).errors;
@@ -114,10 +143,10 @@ async function setZoom(page: Page, zoom: number) {
   }, zoom);
 }
 
-describe('picker flow', () => {
+describe('first screen, station board, train', () => {
   it('loads without script errors and shows the UI before the map finishes loading', async () => {
     const page = await open();
-    expect(await page.locator('#chips .chip').count()).toBe(10);
+    expect(await page.locator('#filter .chip').count()).toBe(11); // "all" and the 10 lines
     // Generous: the first test also pays for the dev server compiling the app.
     await expect.poll(() => page.locator('#clock').textContent(), { timeout: 8000 }).toBe('14:45:00');
     expect(errorsOf(page)).toEqual([]);
@@ -130,42 +159,66 @@ describe('picker flow', () => {
     await page.close();
   });
 
-  it('walks line -> station -> departure and shows the trip card', async () => {
+  it('walks search -> station board -> train and shows the trip card', async () => {
     const page = await open();
-    await page.click('[data-line=tohoku]');
-    await expect.poll(() => page.locator('#station').isEnabled()).toBe(true);
-    await page.selectOption('#station', '東京');
-    await page.waitForSelector('#deps .dep');
-    expect(await page.locator('#deps .dep').count()).toBeGreaterThan(10);
+    await openBoard(page, '仙台');
+    expect(await page.locator('#home').isHidden()).toBe(true);
+    expect(await page.locator('#board-body .board-h').textContent()).toBe('仙台駅を出る列車');
+    expect(await page.locator('#board-body .dep').count()).toBeGreaterThan(3);
 
-    await page.click('#deps .dep >> nth=0');
+    await page.click('#board-body .dep >> nth=0');
     await page.waitForSelector('#trip-card .trip');
-    expect(await page.locator('#picker').isHidden()).toBe(true);
-    expect(await page.locator('#trip-card').textContent()).toContain('東京');
-    expect(page.url()).toContain('#trip=tohoku-down-');
+    expect(await page.locator('#board').isHidden()).toBe(true);
+    expect(page.url()).toContain('#trip=tohoku-');
     expect(errorsOf(page)).toEqual([]);
     await page.close();
   });
 
-  it('keeps the chosen line chip highlighted and lists departures in time order', async () => {
+  it('a station board lists every line there, soonest first, and offers more', async () => {
     const page = await open();
-    await page.click('[data-line=tokaido]');
-    await page.selectOption('#station', '名古屋');
-    await page.waitForSelector('#deps .dep');
-    expect(await page.locator('.chip.on').count()).toBe(1);
-    const times = await page.locator('#deps .dep b').allTextContents();
+    await openBoard(page, '東京'); // Tokaido and Tohoku both start here
+    expect(await page.locator('#board-body .line-tag').count()).toBe(2);
+    const times = await page.locator('#board-body .dep b').allTextContents();
     const mins = times.map((t) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]));
     expect(mins).toEqual([...mins].sort((a, b) => a - b));
+    expect(mins[0]).toBeGreaterThanOrEqual(14 * 60 + 45);
+    const lines = new Set(await page.locator('#board-body .dep small').allTextContents());
+    expect(lines.size).toBe(2);
+    expect(times).toHaveLength(12);
+    await page.click('#board-body [data-more]');
+    expect(await page.locator('#board-body .dep').count()).toBe(24);
     await page.close();
   });
 
-  it('goes back to the picker from a trip', async () => {
+  it('back from a train goes to the board it came from, and back again goes home', async () => {
+    const page = await open();
+    await openBoard(page, '東京');
+    await page.click('#board-body .dep >> nth=0');
+    await page.waitForSelector('#trip-card .trip');
+    await page.click('#back');
+    expect(await page.locator('#board').isVisible()).toBe(true);
+    expect(page.url()).not.toContain('#trip=');
+    await page.click('#board-back');
+    expect(await page.locator('#home').isVisible()).toBe(true);
+    expect(await page.locator('#search').inputValue()).toBe('');
+    await page.close();
+  });
+
+  it('back from a train opened by its address goes home', async () => {
     const page = await open('#trip=tokaido-down-1430');
     await page.waitForSelector('#trip-card .trip');
     await page.click('#back');
-    expect(await page.locator('#picker').isVisible()).toBe(true);
+    expect(await page.locator('#home').isVisible()).toBe(true);
     expect(await page.locator('#trip').isHidden()).toBe(true);
     expect(page.url()).not.toContain('#trip=');
+    await page.close();
+  });
+
+  it('tapping a station on the map opens its board', async () => {
+    const page = await open();
+    await tapStation(page, '郡山');
+    await page.waitForSelector('#board-body .board-h');
+    expect(await page.locator('#board-body .board-h').textContent()).toBe('郡山駅を出る列車');
     await page.close();
   });
 });
@@ -190,10 +243,8 @@ describe('real-time behaviour', () => {
 
   it('shows the card immediately after selecting a trip (not after the next tick)', async () => {
     const page = await open();
-    await page.click('[data-line=tokaido]');
-    await page.selectOption('#station', '東京');
-    await page.waitForSelector('#deps .dep');
-    await page.click('#deps .dep >> nth=0');
+    await openBoard(page, '東京');
+    await page.click('#board-body .dep >> nth=0');
     await page.waitForSelector('#trip-card .trip', { timeout: 500 });
     await page.close();
   });
@@ -430,20 +481,19 @@ describe('the 3D train', () => {
     await page.close();
   });
 
-  it('is removed when going back to the picker', async () => {
+  it('is removed when going back, and the other trains are drawn again instead', async () => {
     const page = await open14();
-    await expect.poll(async () => (await featuresOf(page)).length).toBeGreaterThan(0);
+    await expect.poll(async () => (await featuresOf(page)).length).toBe(80); // the chosen train only: 16 cars x 5 bands
     await page.click('#back');
-    await expect.poll(async () => (await featuresOf(page)).length).toBe(0);
+    expect(await page.evaluate(() => (window as any).__app.routeColor())).toBeNull(); // its route is gone
+    await expect.poll(async () => (await featuresOf(page)).length).toBeGreaterThan(80); // every train near the centre, as models
     await page.close();
   });
 
   it('flies to a zoom where the train is visible when a trip is selected', async () => {
     const page = await open();
-    await page.click('[data-line=tokaido]');
-    await page.selectOption('#station', '東京');
-    await page.waitForSelector('#deps .dep');
-    await page.click('#deps .dep >> nth=0');
+    await openBoard(page, '東京');
+    await page.click('#board-body .dep >> nth=0');
     await expect.poll(() => page.evaluate(() => (window as any).__app.map.getZoom()), { timeout: 8000 }).toBeGreaterThanOrEqual(14);
     await page.close();
   });
@@ -480,7 +530,7 @@ describe('you-are-here marker vs the 3D train', () => {
 describe('layout', () => {
   const rects = (p: Page) =>
     p.evaluate(() => {
-      const sel = ['.brand', '#fleet-btn', '.clock', '#panel', '.maplibregl-ctrl-bottom-right .maplibregl-ctrl-group', '.maplibregl-ctrl-attrib'];
+      const sel = ['.brand', '.top-actions', '.clock', '#panel', '.maplibregl-ctrl-bottom-right .maplibregl-ctrl-group', '.maplibregl-ctrl-attrib'];
       return sel.map((s) => {
         const e = document.querySelector(s);
         if (!e) return { s, missing: true } as const;
@@ -489,7 +539,7 @@ describe('layout', () => {
       });
     });
 
-  it('has no overlapping UI elements, in the picker or on a trip', async () => {
+  it('has no overlapping UI elements, at home or on a trip', async () => {
     for (const path of ['', '#trip=tokaido-down-1430']) {
       const page = await open(path);
       await page.waitForTimeout(500);
@@ -500,7 +550,7 @@ describe('layout', () => {
           const a = rs[i]!;
           const b = rs[j]!;
           const overlap = a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
-          expect(overlap, `${a.s} overlaps ${b.s} (${path || 'picker'})`).toBe(false);
+          expect(overlap, `${a.s} overlaps ${b.s} (${path || 'home'})`).toBe(false);
         }
       }
       await page.close();
@@ -519,28 +569,16 @@ describe('all trains', () => {
   const dots = (p: Page) => p.evaluate(() => (window as any).__app.fleetDotCount());
   const rendered = (p: Page) => p.evaluate(() => (window as any).__app.renderedDotCount());
   const showAll = async (p: Page) => {
-    await p.click('#fleet-btn');
     await expect.poll(() => fleet(p).then((f: any) => f?.count ?? 0)).toBeGreaterThan(0);
   };
 
-  it('offers the button and starts with no trains drawn', async () => {
-    const page = await open();
-    expect(await page.locator('#fleet-btn').textContent()).toBe('全列車を表示');
-    expect(await page.locator('#fleet-btn').getAttribute('aria-pressed')).toBe('false');
-    expect(await fleet(page)).toBeNull();
-    await page.close();
-  });
-
-  it('shows every train in service, with a live count on the button and a summary', async () => {
+  it('are all shown from the start, with a summary of how many run', async () => {
     const page = await open();
     await showAll(page);
     const f = await fleet(page);
     expect(f.count).toBeGreaterThan(20);
     expect(f.count).toBe(f.moving + f.halted);
-    expect(await page.locator('#fleet-btn').textContent()).toBe(`全列車 ${f.count}`);
-    expect(await page.locator('#fleet-btn').getAttribute('aria-pressed')).toBe('true');
-    expect(await page.locator('#fleet-info').isVisible()).toBe(true);
-    expect(await page.locator('#fleet-info').textContent()).toContain(`走行中 ${f.moving}`);
+    expect(await page.locator('#fleet-info').textContent()).toBe(`全国 ・ 走行中 ${f.moving}`);
     await page.close();
   });
 
@@ -551,17 +589,6 @@ describe('all trains', () => {
     await expect.poll(() => dots(page)).toBe(f.count);
     expect(new Set(f.ids).size).toBe(f.ids.length);
     await expect.poll(() => rendered(page), { timeout: 5000 }).toBeGreaterThan(0); // really drawn, not just handed to the map
-    await page.close();
-  });
-
-  it('turns off again and clears the dots', async () => {
-    const page = await open();
-    await showAll(page);
-    await page.click('#fleet-btn');
-    expect(await fleet(page)).toBeNull();
-    await expect.poll(() => dots(page)).toBe(0);
-    expect(await page.locator('#fleet-btn').textContent()).toBe('全列車を表示');
-    expect(await page.locator('#fleet-info').isHidden()).toBe(true);
     await page.close();
   });
 
@@ -590,15 +617,23 @@ describe('all trains', () => {
     await page.close();
   });
 
-  it('shows only the chosen line when a line is selected', async () => {
+  it('the line filter shows only that line, says so, and "all" (or the same line again) brings every train back', async () => {
     const page = await open();
     await showAll(page);
     const all = (await fleet(page)).count;
-    await page.click('[data-line=tohoku]');
+    await page.click('#filter [data-line=tohoku]');
     await expect.poll(async () => (await fleet(page)).ids.every((id: string) => id.startsWith('tohoku-'))).toBe(true);
     const some = await fleet(page);
     expect(some.count).toBeGreaterThan(0);
     expect(some.count).toBeLessThan(all);
+    expect(await page.locator('#fleet-info').textContent()).toMatch(/^東北 ・ /);
+    expect(await page.locator('#filter [aria-pressed=true]').getAttribute('data-line')).toBe('tohoku');
+    await page.click('#filter [data-line=tohoku]');
+    await expect.poll(async () => (await fleet(page)).count).toBe(all);
+    await page.click('#filter [data-line=sanyo]');
+    await page.click('#filter [data-line=""]');
+    await expect.poll(async () => (await fleet(page)).count).toBe(all);
+    expect(await page.locator('#filter [aria-pressed=true]').getAttribute('data-line')).toBe('');
     await page.close();
   });
 
@@ -619,7 +654,7 @@ describe('all trains', () => {
     for (const p of frozen) expect(p.lng).toBe(posA.get(p.id));
 
     const unknown = await open('', NOW, SUSPENDED());
-    await showAll(unknown).catch(() => undefined);
+    await showAll(unknown);
     const fu = await fleet(unknown);
     expect(fu.unknown).toBeGreaterThan(0);
     expect(fu.ids.some((id: string) => id.startsWith('tokaido-'))).toBe(false);
@@ -627,10 +662,13 @@ describe('all trains', () => {
     await unknown.close();
   });
 
-  it('opens a train when its dot is clicked', async () => {
+  it('opens a train when its dot is tapped; a tap on empty map does nothing', async () => {
     const page = await open();
     await showAll(page);
     await expect.poll(() => rendered(page), { timeout: 5000 }).toBeGreaterThan(0); // wait until the dots are drawn
+    const empty = await page.evaluate(() => { const r = document.getElementById('map')!.getBoundingClientRect(); return { x: r.right - 60, y: r.top + 140 }; });
+    await page.mouse.click(empty.x, empty.y);
+    expect(await page.locator('#home').isVisible()).toBe(true);
     const target = await page.evaluate(() => {
       const app = (window as any).__app;
       const box = document.getElementById('map')!.getBoundingClientRect();
@@ -664,26 +702,15 @@ describe('all trains', () => {
     await page.close();
   });
 
-  it('replaces the dots with a single trip when a train is chosen from the picker', async () => {
+  it('a chosen train replaces the dots, and they come back when the train is closed', async () => {
     const page = await open();
     await showAll(page);
-    await page.click('[data-line=tokaido]');
-    await page.selectOption('#station', '東京');
-    await page.waitForSelector('#deps .dep');
-    await page.click('#deps .dep >> nth=0');
+    await openBoard(page, '東京');
+    await page.click('#board-body .dep >> nth=0');
     await page.waitForSelector('#trip-card .trip');
     expect(await fleet(page)).toBeNull();
-    expect(await page.locator('#fleet-btn').getAttribute('aria-pressed')).toBe('false');
-    await page.close();
-  });
-
-  it('leaves the trip view when the button is pressed', async () => {
-    const page = await open('#trip=tokaido-down-1430');
-    await page.waitForSelector('#trip-card .trip');
-    await page.click('#fleet-btn');
-    await expect.poll(() => fleet(page).then((f: any) => f?.count ?? 0)).toBeGreaterThan(0);
-    expect(await page.locator('#picker').isVisible()).toBe(true);
-    expect(page.url()).not.toContain('#trip=');
+    await page.click('#back');
+    await showAll(page);
     await page.close();
   });
 });
@@ -692,9 +719,9 @@ describe('languages', () => {
   const pick = async (page: Page, lang: string) => page.click(`#lang [data-lang=${lang}]`);
 
   it('starts in the browser language: Japanese, English or Chinese', async () => {
-    for (const [locale, text] of [['ja-JP', '路線'], ['en-US', 'Line'], ['zh-CN', '线路']] as const) {
+    for (const [locale, text] of [['ja-JP', 'すべて'], ['en-US', 'All'], ['zh-CN', '全部']] as const) {
       const page = await open('', NOW, undefined, locale);
-      expect(await page.locator('h2 em >> nth=0').textContent(), locale).toBe(text);
+      expect(await page.locator('#filter .chip >> nth=0').textContent(), locale).toBe(text);
       expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale.slice(0, 2));
       await page.close();
     }
@@ -702,36 +729,38 @@ describe('languages', () => {
 
   it('falls back to Japanese for an unsupported language', async () => {
     const page = await open('', NOW, undefined, 'fr-FR');
-    expect(await page.locator('#fleet-btn').textContent()).toBe('全列車を表示');
+    expect(await page.locator('#home-hint').textContent()).toBe('地図上の列車や駅をタップするか、上で検索してください');
     await page.close();
   });
 
   it('switches every visible label at once, without a reload', async () => {
     const page = await open();
     await pick(page, 'en');
-    expect(await page.locator('#fleet-btn').textContent()).toBe('Show all trains');
-    expect(await page.locator('.chip >> nth=0').textContent()).toContain('Tokaido');
-    expect(await page.locator('#station option >> nth=0').textContent()).toBe('Choose a line first');
+    expect(await page.locator('#home-hint').textContent()).toBe('Tap a train or a station on the map, or search above');
+    expect(await page.locator('#filter .chip >> nth=1').textContent()).toContain('Tokaido');
+    expect(await page.locator('#fleet-info').textContent()).toMatch(/^All lines · Running \d+$/);
+    expect(await page.locator('#search').getAttribute('placeholder')).toBe('Search trains or stations');
+    expect(await page.locator('#clock-btn').getAttribute('aria-label')).toBe('Change the time (replay)');
+    expect(await page.locator('#legend').textContent()).toContain('Tunnel');
     expect(await page.locator('#notes').textContent()).toContain('Demo timetable');
     expect(await page.locator('#lang [aria-pressed=true]').textContent()).toBe('English');
     await pick(page, 'zh');
-    expect(await page.locator('#fleet-btn').textContent()).toBe('显示全部列车');
-    expect(await page.locator('.chip >> nth=0').textContent()).toContain('东海道');
+    expect(await page.locator('#home-hint').textContent()).toBe('点击地图上的列车或车站，或在上方搜索');
+    expect(await page.locator('#filter .chip >> nth=1').textContent()).toContain('东海道');
     await pick(page, 'ja');
-    expect(await page.locator('#fleet-btn').textContent()).toBe('全列車を表示');
+    expect(await page.locator('#filter .chip >> nth=0').textContent()).toBe('すべて');
     expect(errorsOf(page)).toEqual([]);
     await page.close();
   });
 
-  it('translates station names, departures and the trip card', async () => {
+  it('translates the station board and the trip card, and an open board changes language in place', async () => {
     const page = await open();
+    await openBoard(page, '東京');
     await pick(page, 'en');
-    await page.click('[data-line=tokaido]');
-    expect(await page.locator('#station option >> nth=1').textContent()).toBe('Tokyo');
-    await page.selectOption('#station', '東京');
-    await page.waitForSelector('#deps .dep');
-    expect(await page.locator('#deps .dep >> nth=0').textContent()).toMatch(/for /);
-    await page.click('#deps .dep:has(.live) >> nth=0'); // one that is running now
+    expect(await page.locator('#board-body .board-h').textContent()).toBe('Trains leaving Tokyo');
+    expect(await page.locator('#board-body .dep >> nth=0').textContent()).toMatch(/for .*(in \d+ min|Now)$/);
+    expect(await page.locator('#board-back').textContent()).toBe('‹ Back');
+    await page.click('#board-body .dep >> nth=0');
     await page.waitForSelector('#trip-card .trip');
     const card = await page.locator('#trip-card').textContent();
     expect(card).toContain('Tokyo');
@@ -747,8 +776,8 @@ describe('languages', () => {
     const page = await open();
     await pick(page, 'zh');
     await page.reload();
-    await page.waitForSelector('#chips .chip', { state: 'attached' });
-    expect(await page.locator('#fleet-btn').textContent()).toBe('显示全部列车');
+    await page.waitForSelector('#filter .chip', { state: 'attached' });
+    expect(await page.locator('#filter .chip >> nth=0').textContent()).toBe('全部');
     await page.close();
   });
 
@@ -773,7 +802,6 @@ describe('floating labels above trains', () => {
 
   it('shows which train it is, where it is and its state once zoomed in', async () => {
     const page = await open();
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet()?.count ?? 0)).toBeGreaterThan(0);
     expect(await tags(page)).toBe(0); // far out: dots only
     await zoomToFirstTrain(page);
@@ -787,24 +815,22 @@ describe('floating labels above trains', () => {
     await page.close();
   });
 
-  it('is gone again when zoomed out or the fleet is switched off', async () => {
+  it('is gone again when zoomed out, and only the chosen train keeps one once a train is opened', async () => {
     const page = await open();
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet()?.count ?? 0)).toBeGreaterThan(0);
     await zoomToFirstTrain(page);
     await expect.poll(() => tags(page)).toBeGreaterThan(0);
     await page.evaluate(() => (window as any).__app.map.setZoom(9));
     await expect.poll(() => tags(page)).toBe(0);
     await zoomToFirstTrain(page);
-    await expect.poll(() => tags(page)).toBeGreaterThan(0);
-    await page.click('#fleet-btn');
-    await expect.poll(() => tags(page)).toBe(0);
+    await expect.poll(() => tags(page)).toBeGreaterThan(1);
+    await page.evaluate(() => (document.querySelector('.train-tag') as HTMLElement).click());
+    await expect.poll(() => tags(page)).toBe(1);
     await page.close();
   });
 
   it('sits right above its train and follows it', async () => {
     const page = await open();
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet()?.count ?? 0)).toBeGreaterThan(0);
     await zoomToFirstTrain(page);
     await expect.poll(() => tags(page)).toBeGreaterThan(0);
@@ -825,7 +851,6 @@ describe('floating labels above trains', () => {
 
   it('opens the trip when a label is clicked', async () => {
     const page = await open();
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet()?.count ?? 0)).toBeGreaterThan(0);
     await zoomToFirstTrain(page);
     await expect.poll(() => tags(page)).toBeGreaterThan(0);
@@ -855,17 +880,18 @@ describe('a through train stays one train', () => {
   const at = (h: number, m: number, s = 0) => new Date(Date.UTC(2026, 10, 25, h - 9, m, s));
   const marker = (page: Page) => page.evaluate(() => (window as any).__app.meLngLat());
 
-  it('is listed under both of its lines, with its real last station', async () => {
-    const page = await open('', NOW);
-    for (const line of ['tokaido', 'sanyo']) {
-      await page.click(`[data-line=${line}]`);
-      await page.selectOption('#station', line === 'tokaido' ? '京都' : '広島');
-      await page.waitForSelector('#deps .dep');
-      const deps = await page.locator('#deps .dep').allTextContents();
-      expect(deps.some((t) => t.includes('東京行き') && t.includes('14:22'.replace(/^14/, '14')) === false), line).toBeDefined();
-      expect(await page.locator(`#deps [data-train="${THROUGH_ID}"]`).count(), line).toBe(1);
+  it('is on the boards of stations of both its lines, and at Shin-Osaka it is shown on the line it leaves on', async () => {
+    // a few minutes before it leaves each one (it leaves Hiroshima 12:52, Shin-Osaka 14:02, Kyoto 14:22)
+    for (const [station, h, m] of [['広島', 12, 45], ['京都', 14, 15], ['新大阪', 13, 55]] as const) {
+      const page = await open('', at(h, m));
+      await openBoard(page, station);
+      const row = page.locator(`#board-body [data-train="${THROUGH_ID}"]`);
+      expect(await row.count(), station).toBe(1);
+      expect(await row.textContent(), station).toContain('東京行き');
+      // at Shin-Osaka it came in on Sanyo and leaves towards Tokyo on Tokaido
+      if (station === '新大阪') expect(await row.locator('small').textContent()).toBe('東海道');
+      await page.close();
     }
-    await page.close();
   });
 
   it('shows the whole run on its card: Hakata to Tokyo', async () => {
@@ -911,13 +937,12 @@ describe('a through train stays one train', () => {
 
   it('appears in the all-trains view as a single dot, on either line', async () => {
     const page = await open('', NOW);
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet()?.ids ?? [])).toContain(THROUGH_ID);
     const ids: string[] = await page.evaluate(() => (window as any).__app.fleet().ids);
     expect(ids.filter((i) => i === THROUGH_ID)).toHaveLength(1);
-    await page.click('[data-line=sanyo]');
+    await page.click('#filter [data-line=sanyo]');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet().ids)).toContain(THROUGH_ID);
-    await page.click('[data-line=tohoku]');
+    await page.click('#filter [data-line=tohoku]');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet().ids)).not.toContain(THROUGH_ID);
     await page.close();
   });
@@ -939,7 +964,7 @@ describe('search', () => {
     expect(await page.locator('#search-results .dep').count()).toBeGreaterThan(0);
     await page.fill('#search', '希望');
     expect(await page.locator('#search-results .dep').count()).toBeGreaterThan(0);
-    await page.locator('#search-results .dep').first().click();
+    await page.locator('#search-results [data-train]').first().click();
     await page.waitForSelector('#trip-card .trip');
     expect(page.url()).toContain('#trip=');
     await page.close();
@@ -956,21 +981,23 @@ describe('search', () => {
 });
 
 describe('stations near me', () => {
-  it('lists the next trains at the station closest to the location', async () => {
+  it('opens the board of the station closest to the location, saying how far it is', async () => {
     const page = await open();
     await page.context().grantPermissions(['geolocation']);
     await page.context().setGeolocation({ latitude: 35.17, longitude: 136.88 }); // Nagoya
     await page.click('#near-btn');
-    await page.waitForSelector('#near-results .near-h');
-    expect(await page.locator('#near-results .near-h').textContent()).toContain('名古屋');
-    expect(await page.locator('#near-results .dep').count()).toBeGreaterThan(0);
+    await page.waitForSelector('#board-body .board-near');
+    expect(await page.locator('#board-body .board-h').textContent()).toBe('名古屋駅を出る列車');
+    expect(await page.locator('#board-body .board-near').textContent()).toMatch(/^現在地から約/);
+    expect(await page.locator('#board-body .dep').count()).toBeGreaterThan(0);
     await page.close();
   });
 
   it('shows a message when the location is refused', async () => {
     const page = await open();
     await page.click('#near-btn'); // permission not granted
-    await page.waitForSelector('#near-results .empty');
+    await page.waitForSelector('#near-msg:not([hidden])');
+    expect(await page.locator('#home').isVisible()).toBe(true);
     await page.close();
   });
 });
@@ -978,7 +1005,7 @@ describe('stations near me', () => {
 describe('time bar', () => {
   it('replays: the clock follows the slider and Live returns to real time', async () => {
     const page = await open();
-    await page.click('#tb-time'); // the slider is folded away until the time is tapped
+    await page.click('#clock-btn'); // the time controls open from the clock
     await page.locator('#tb-slider').fill('36000'); // 10:00
     await expect.poll(() => page.locator('#clock').textContent()).toMatch(/^10:00/);
     expect(await page.locator('#tb-live').getAttribute('aria-pressed')).toBe('false');
@@ -990,7 +1017,7 @@ describe('time bar', () => {
 
   it.each([[60, 150], [600, 40]])('the camera keeps up with the train when the replay runs x%i', async (speed, tolerance) => {
     const page = await open('#trip=tokaido-down-1430', null);
-    await page.click('#tb-time');
+    await page.click('#clock-btn');
     await page.locator('#tb-slider').fill('53400'); // 14:50, the train is on its way
     await page.click(`[data-speed="${speed}"]`);
     // The train is where the timetable says, and it moves kilometres a second: it must stay in the middle of what the panel leaves free.
@@ -1012,9 +1039,54 @@ describe('time bar', () => {
     await page.close();
   });
 
+  it('opens from the clock and closes with Escape (back on the clock) or a tap elsewhere', async () => {
+    const page = await open();
+    expect(await page.locator('#timebar').isHidden()).toBe(true);
+    await page.click('#clock-btn');
+    expect(await page.locator('#timebar').isVisible()).toBe(true);
+    expect(await page.locator('#clock-btn').getAttribute('aria-expanded')).toBe('true');
+    await page.locator('#tb-slider').focus();
+    await page.keyboard.press('Escape');
+    expect(await page.locator('#timebar').isHidden()).toBe(true);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('clock-btn');
+    await page.click('#clock-btn');
+    await page.click('[data-speed="60"]'); // a tap inside keeps it open
+    expect(await page.locator('#timebar').isVisible()).toBe(true);
+    await page.mouse.click(900, 600); // the map
+    expect(await page.locator('#timebar').isHidden()).toBe(true);
+    expect(await page.locator('#clock-btn').getAttribute('aria-expanded')).toBe('false');
+    await page.close();
+  });
+
+  it('while replaying, the clock says so (paused or the speed), and Live clears it', async () => {
+    const page = await open();
+    expect(await page.locator('#clock-mode').isHidden()).toBe(true);
+    await page.click('#clock-btn');
+    await page.locator('#tb-slider').fill('36000');
+    await expect.poll(() => page.locator('#clock-mode').textContent()).toMatch(/^(⏸|×1)$/);
+    await page.click('[data-speed="600"]');
+    await expect.poll(() => page.locator('#clock-mode').textContent()).toBe('×600');
+    expect(await page.locator('#clock-btn').getAttribute('class')).toContain('replay');
+    await page.click('#tb-live');
+    await expect.poll(() => page.locator('#clock-mode').isHidden()).toBe(true);
+    expect(await page.locator('#clock-btn').getAttribute('class')).not.toContain('replay');
+    await page.close();
+  });
+
+  it('a station board follows the chosen time at once', async () => {
+    const page = await open();
+    await openBoard(page, '東京');
+    const first = () => page.locator('#board-body .dep b >> nth=0').textContent();
+    expect(await first()).toMatch(/^14:(4[5-9]|5)/);
+    await page.click('#clock-btn');
+    await page.locator('#tb-slider').fill('36000'); // 10:00
+    await expect.poll(first).toMatch(/^10:0/);
+    await page.close();
+  });
+
   it('runs faster when a speed is picked', async () => {
     const page = await open('', null);
-    await page.click('#tb-time');
+    await page.click('#clock-btn');
     await page.locator('#tb-slider').fill('36000');
     await page.click('[data-speed="3600"]');
     expect(await page.locator('[data-speed="3600"]').getAttribute('aria-pressed')).toBe('true');
@@ -1078,23 +1150,39 @@ describe('timetable freshness', () => {
 describe('phone layout', () => {
   const phone = { width: 390, height: 844 };
 
-  it('fits the screen: nothing sticks out sideways and the top bar does not overlap the sheet', async () => {
-    const page = await open('', NOW, undefined, 'ja-JP', { viewport: phone });
-    const m = await page.evaluate(() => {
-      const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
-      const top = r('#top'), panel = r('#panel');
-      // The line chips are a swipeable row: what lies beyond the edge is meant to be scrolled to.
-      const wide = [...document.querySelectorAll('#top *, #panel *')].filter((e) => !e.closest('.chips')).filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.right > innerWidth + 1 || b.left < -1); }).map((e) => e.id || e.className);
-      return { topBottom: top.bottom, panelTop: panel.top, panelBottom: panel.bottom, h: innerHeight, scrollW: document.documentElement.scrollWidth, wide };
-    });
-    expect(m.wide).toEqual([]);
-    // ...and the chips row itself stays inside the panel and does scroll
-    const chips = await page.evaluate(() => { const c = document.getElementById('chips')!; const r = c.getBoundingClientRect(); return { right: r.right, w: innerWidth, scrolls: c.scrollWidth > c.clientWidth }; });
-    expect(chips.right).toBeLessThanOrEqual(chips.w);
-    expect(chips.scrolls).toBe(true);
-    expect(m.scrollW).toBeLessThanOrEqual(390);
-    expect(m.topBottom).toBeLessThanOrEqual(m.panelTop);
-    expect(m.panelBottom).toBeLessThanOrEqual(m.h + 1);
+  it.each([[320, 568], [390, 844]])('fits a %i px wide screen at home, on a board and on a train: nothing sticks out, nothing covers the rows', async (width, height) => {
+    const page = await open('', NOW, undefined, 'en-US', { viewport: { width, height } });
+    const check = (where: string) =>
+      page.evaluate((w) => {
+        const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        const wide = [...document.querySelectorAll('#top *, #panel *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.right > innerWidth + 1 || b.left < -1); }).map((e) => `${w}: ${e.id || e.className}`);
+        return { wide, scrollW: document.documentElement.scrollWidth, topBottom: r('#top').bottom, panelTop: r('#panel').top, panelBottom: r('#panel').bottom, h: innerHeight };
+      }, where);
+    // Every row the visitor scrolls to is really there to tap: not hidden under the top bar or the edge of the sheet.
+    const rowsReachable = (sel: string) =>
+      page.evaluate((s) => [...document.querySelectorAll<HTMLElement>(s)].slice(0, 4).map((el) => {
+        el.scrollIntoView({ block: 'nearest' });
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        return !!hit && el.contains(hit);
+      }), sel);
+    const ok = (m: Awaited<ReturnType<typeof check>>) => {
+      expect(m.wide).toEqual([]);
+      expect(m.scrollW).toBeLessThanOrEqual(width);
+      expect(m.topBottom).toBeLessThanOrEqual(m.panelTop);
+      expect(m.panelBottom).toBeLessThanOrEqual(m.h + 1);
+    };
+    ok(await check('home'));
+    expect(await page.locator('#search').isVisible()).toBe(true);
+    expect(await page.locator('#clock-btn').isVisible()).toBe(true);
+    await openBoard(page, '東京');
+    ok(await check('board'));
+    expect(await rowsReachable('#board-body .dep')).toEqual([true, true, true, true]);
+    await page.click('#board-body .dep >> nth=0');
+    await page.waitForSelector('#trip-card .trip');
+    await page.click('#sheet-handle'); // it folds by itself on a train; open it to see the whole card
+    ok(await check('trip'));
+    expect(await rowsReachable('#delay-box button')).toEqual([true, true, true, true]);
     await page.close();
   });
 
@@ -1112,20 +1200,22 @@ describe('phone layout', () => {
   it('collapses by itself when a train is chosen, so the map is visible', async () => {
     const page = await open('', NOW, undefined, 'ja-JP', { viewport: phone });
     await page.fill('#search', 'nozomi');
-    await page.locator('#search-results .dep').first().click();
+    await page.locator('#search-results [data-train]').first().click();
     await page.waitForSelector('#panel.collapsed');
     await page.close();
   });
 
-  it('with a train selected the sheet folds down to its card, with the time bar tucked away', async () => {
+  it('with a train selected the sheet folds down to its card; the time controls open from the clock, on screen', async () => {
     const page = await open('#trip=tokaido-down-1430', NOW, undefined, 'ja-JP', { viewport: phone });
     await page.waitForSelector('#panel.collapsed #trip-card .trip');
     expect(await page.locator('#trip-card').isVisible()).toBe(true);
     expect(await page.locator('#search').isHidden()).toBe(true);
-    await page.click('#sheet-handle'); // open: the time bar is folded until its time is tapped
-    expect(await page.locator('#tb-slider').isHidden()).toBe(true);
-    await page.click('#tb-time');
-    expect(await page.locator('#tb-slider').isVisible()).toBe(true);
+    await page.click('#clock-btn');
+    const tb = (await page.locator('#timebar').boundingBox())!;
+    expect(tb.x).toBeGreaterThanOrEqual(0);
+    expect(tb.x + tb.width).toBeLessThanOrEqual(phone.width);
+    const sliderAt = await page.evaluate(() => { const r = document.getElementById('tb-slider')!.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e?.id; });
+    expect(sliderAt).toBe('tb-slider'); // nothing on top of it
     await page.close();
   });
 
@@ -1148,9 +1238,7 @@ describe('phone layout', () => {
 describe('contrast', () => {
   it('no text is the same shade as its background', async () => {
     const page = await open();
-    await page.click('[data-line=tokaido]');
-    await page.fill('#search', 'の');
-    const bad = await page.evaluate(() => {
+    const lowContrast = () => page.evaluate(() => {
       const lum = (c: string) => { const m = c.match(/[\d.]+/g)!.map(Number); return (0.2126 * m[0]! + 0.7152 * m[1]! + 0.0722 * m[2]!) / 255; };
       const bgOf = (el: Element) => { for (let e: Element | null = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if ((c.match(/[\d.]+/g)!.map(Number)[3] ?? 1) > 0.5) return c; } return 'rgb(8,11,18)'; };
       return [...document.querySelectorAll('body *')]
@@ -1158,7 +1246,13 @@ describe('contrast', () => {
         .filter((el) => Math.abs(lum(getComputedStyle(el).color) - lum(bgOf(el))) < 0.35)
         .map((el) => `${el.tagName}#${el.id}.${el.className}: ${el.textContent!.trim().slice(0, 20)}`);
     });
-    expect(bad).toEqual([]);
+    expect(await lowContrast(), 'home').toEqual([]);
+    await page.fill('#search', 'の');
+    expect(await lowContrast(), 'search').toEqual([]);
+    await page.fill('#search', '');
+    await openBoard(page, '東京');
+    await page.click('#clock-btn');
+    expect(await lowContrast(), 'board and time controls').toEqual([]);
     await page.close();
   });
 });
@@ -1166,7 +1260,6 @@ describe('contrast', () => {
 describe('hover label on a train dot', () => {
   it('is readable: light text on a dark box', async () => {
     const page = await open();
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.renderedDotCount()), { timeout: 8000 }).toBeGreaterThan(0);
     const pt = await page.evaluate(() => {
       const app = (window as any).__app;
@@ -1199,8 +1292,7 @@ describe('language covers every label', () => {
     const text = async (sel: string) => (await page.locator(sel).allTextContents()).join(' ');
     expect(await text('#trip-card')).not.toMatch(CJK);
     expect(await text('#notes')).not.toMatch(CJK);
-    await page.click('#back');
-    await page.click('#fleet-btn');
+    await page.click('#back'); // every train is back on the map
     await expect.poll(() => page.evaluate(() => (window as any).__app.renderedDotCount()), { timeout: 8000 }).toBeGreaterThan(0);
     // A dot can be counted a moment before it is queryable (slow machine): wait for the point itself.
     const point = () =>
@@ -1268,7 +1360,6 @@ describe('a suspension of only part of a line', () => {
 
   it('in the all-trains view some trains halt and the rest keep moving', async () => {
     const page = await open('', NOW, SECTION_STATUS);
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.fleet()?.halted ?? 0)).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as any).__app.fleet().moving)).toBeGreaterThan(0);
     await page.close();
@@ -1377,7 +1468,7 @@ describe('timetable files', () => {
   it('with only timetable.json (a first publish), it works and no pre is needed', async () => {
     const page = await open('', NOW, undefined, 'ja-JP', { timetable: withDate('2026-11-25') });
     await expect.poll(() => page.locator('.data-date').textContent(), { timeout: 8000 }).toContain('2026-11-25');
-    expect(await page.locator('#chips .chip').count()).toBeGreaterThan(0);
+    expect(await page.locator('#filter .chip').count()).toBeGreaterThan(0);
     await page.close();
   });
 
@@ -1418,7 +1509,7 @@ describe('the "you are here" guide', () => {
     await page.close();
   });
 
-  it('is in the current language, and can be hidden again', async () => {
+  it('is in the current language, and goes when its board is closed', async () => {
     const page = await open('', NOW, undefined, 'en-US');
     await near(page);
     expect(await page.locator('.you span').textContent()).toBe('You are here');
@@ -1426,20 +1517,25 @@ describe('the "you are here" guide', () => {
     await page.click('#lang [data-lang=zh]');
     await expect.poll(() => page.locator('.you span').textContent()).toBe('你在这里');
     expect(await page.locator('.near-st span').textContent()).toContain('步行约');
-    await page.click('[data-near="clear"]');
+    await page.click('#board-back');
     expect(await page.locator('.you').count()).toBe(0);
     expect(await page.locator('.near-st').count()).toBe(0);
-    expect(await page.locator('#near-results').isHidden()).toBe(true);
     expect(await page.evaluate(() => (window as any).__app.near())).toBeNull();
     await page.close();
   });
 
-  it('goes away when a train is chosen', async () => {
+  it('stays while a train from its board is looked at, and goes when another station is opened', async () => {
     const page = await open();
     await near(page);
-    await page.locator('#near-results .dep').first().click();
+    await page.locator('#board-body .dep').first().click();
     await page.waitForSelector('#trip-card .trip');
+    expect(await page.locator('.you').count()).toBe(1);
+    await page.click('#back');
+    expect(await page.locator('#board-body .board-near').count()).toBe(1);
+    await page.click('#board-back');
+    await openBoard(page, '東京');
     expect(await page.locator('.you').count()).toBe(0);
+    expect(await page.locator('#board-body .board-near').count()).toBe(0);
     await page.close();
   });
 });
@@ -1461,14 +1557,17 @@ describe('no leaks when things are opened and closed again and again', () => {
       await page.evaluate(() => (location.hash = '#trip=tokaido-down-1430'));
       await page.waitForSelector('#trip-card .trip');
       await page.click('#back');
-      await page.click('#fleet-btn');
-      await page.evaluate(() => (window as any).__app.map.jumpTo({ zoom: 11, center: [137, 35.2] }));
+      await page.evaluate(() => (window as any).__app.map.jumpTo({ zoom: 11, center: [137, 35.2] })); // labels above the trains
       await page.waitForTimeout(150);
-      await page.click('#fleet-btn');
       await page.evaluate(() => (window as any).__app.map.jumpTo({ zoom: 5.1 }));
       await page.click('#near-btn');
       await page.locator('.near-st').waitFor({ state: 'attached' });
-      await page.click('[data-near="clear"]');
+      await page.click('#board-body [data-more]');
+      await page.click('#board-back');
+      await page.click('#filter [data-line=tohoku]');
+      await page.click('#filter [data-line=""]');
+      await page.click('#clock-btn');
+      await page.click('#clock-btn');
       await page.fill('#search', 'の');
       await page.fill('#search', '');
     };
@@ -1516,7 +1615,7 @@ describe('base map look', () => {
     await page.click('#style-btn');
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.map)).toBe('light');
     await page.reload();
-    await page.waitForSelector('#chips .chip', { state: 'attached' });
+    await page.waitForSelector('#filter .chip', { state: 'attached' });
     await expect.poll(() => bg(page)).toBe('#f2f2f2');
     expect(await page.evaluate(() => (window as any).__app.basemap())).toBe('light');
     await page.close();
@@ -1531,7 +1630,6 @@ describe('base map look', () => {
     expect(await page.evaluate(() => (window as any).__app.routeColor())).toBe(route);
     await expect.poll(() => page.evaluate(() => { const m = (window as any).__app.map; const src = m.getSource('route'); return !!src && m.getLayer('route').visibility !== 'none'; })).toBe(true);
     await page.click('#back');
-    await page.click('#fleet-btn');
     await expect.poll(() => page.evaluate(() => (window as any).__app.renderedDotCount()), { timeout: 8000 }).toBeGreaterThan(0);
     await page.click('#style-btn'); // switch again with trains showing
     await expect.poll(() => page.evaluate(() => (window as any).__app.renderedDotCount()), { timeout: 8000 }).toBeGreaterThan(0);
@@ -1560,30 +1658,29 @@ describe('base map look', () => {
 });
 
 describe('a simpler panel', () => {
-  it('starts with just the search and the lines; the station and the times appear once a line is chosen', async () => {
+  it('starts with the search, the trains on the map and the line filter; no station or time controls', async () => {
     const page = await open();
     expect(await page.locator('#search').isVisible()).toBe(true);
-    expect(await page.locator('#chips .chip').first().isVisible()).toBe(true);
-    expect(await page.locator('#idle-hint').isVisible()).toBe(true);
-    expect(await page.locator('#station-row').isHidden()).toBe(true);
-    expect(await page.locator('#deps').isHidden()).toBe(true);
-    await page.click('[data-line=tokaido]');
-    expect(await page.locator('#station-row').isVisible()).toBe(true);
-    expect(await page.locator('#deps').isVisible()).toBe(true);
-    expect(await page.locator('#idle-hint').isHidden()).toBe(true);
+    expect(await page.locator('#filter .chip').first().isVisible()).toBe(true);
+    expect(await page.locator('#home-hint').isVisible()).toBe(true);
+    expect(await page.locator('#board').isHidden()).toBe(true);
+    expect(await page.locator('#timebar').isHidden()).toBe(true);
+    expect(await page.locator('#panel select, #panel input[type=range]').count()).toBe(0); // no drop-down, no slider in the panel
     await page.close();
   });
 
-  it('a station found by search opens its line, the station and the next trains', async () => {
+  it('while searching only the results show; a station found opens its board and clears the search', async () => {
     const page = await open();
     await page.fill('#search', '名古');
     await page.waitForSelector('#search-results [data-hit-station]');
+    expect(await page.locator('#home-main').isHidden()).toBe(true);
     await page.locator('#search-results [data-hit-station]').first().click();
-    expect(await page.locator('#station').inputValue()).toBe('名古屋');
-    expect(await page.locator('#chips .chip.on').count()).toBe(1);
-    await page.waitForSelector('#deps .dep');
+    await page.waitForSelector('#board-body .board-h');
+    expect(await page.locator('#board-body .board-h').textContent()).toBe('名古屋駅を出る列車');
+    await page.click('#board-back');
     expect(await page.locator('#search').inputValue()).toBe('');
     expect(await page.locator('#search-results').isHidden()).toBe(true);
+    expect(await page.locator('#home-main').isVisible()).toBe(true);
     await page.close();
   });
 
@@ -1600,16 +1697,6 @@ describe('a simpler panel', () => {
     await zh.fill('#search', 'nozomi');
     await zh.waitForSelector('#search-results [data-train]');
     await zh.close();
-  });
-
-  it('the time bar is one line until its time is tapped, also on a desktop screen', async () => {
-    const page = await open();
-    expect(await page.locator('#tb-slider').isHidden()).toBe(true);
-    await page.click('#tb-time');
-    expect(await page.locator('#tb-slider').isVisible()).toBe(true);
-    await page.click('#tb-time');
-    expect(await page.locator('#tb-slider').isHidden()).toBe(true);
-    await page.close();
   });
 
   it('the near-me button is an icon with a name for screen readers, in each language', async () => {
@@ -1795,16 +1882,15 @@ describe('one scroll, not boxes inside boxes', () => {
     await page.close();
   });
 
-  it('the time bar stays within reach while the panel scrolls', async () => {
-    const page = await open('#trip=tokaido-down-1430', NOW, undefined, 'ja-JP', { viewport: { width: 1280, height: 640 } });
-    await page.locator('#trip-card .stops-toggle').click();
-    await page.locator('#trip-card .stops li.stop').nth(10).waitFor();
-    const inView = async () => page.evaluate(() => { const t = document.getElementById('timebar')!.getBoundingClientRect(); const p = document.getElementById('panel')!.getBoundingClientRect(); return t.bottom <= p.bottom + 1 && t.top >= p.top; });
-    expect(await inView()).toBe(true);
-    await page.evaluate(() => { document.getElementById('panel-body')!.scrollTop = 0; });
-    expect(await inView()).toBe(true);
+  it('a long station board scrolls in the panel body too, and the clock stays on screen above it', async () => {
+    const page = await open('', NOW, undefined, 'ja-JP', { viewport: { width: 1280, height: 640 } });
+    await openBoard(page, '東京');
+    await page.click('#board-body [data-more]');
+    const s = await scrollers(page);
+    expect(s).toEqual(['#panel-body']);
     await page.evaluate(() => { const b = document.getElementById('panel-body')!; b.scrollTop = b.scrollHeight; });
-    expect(await inView()).toBe(true);
+    const c = await page.evaluate(() => document.getElementById('clock-btn')!.getBoundingClientRect().top);
+    expect(c).toBeGreaterThanOrEqual(0);
     await page.close();
   });
 });
@@ -2040,7 +2126,7 @@ describe('when the data cannot be loaded at all', () => {
     await page.evaluate(() => ((window as any).__kept = 1));
     await page.route('**/data/timetable.json', (r) => r.fulfill({ contentType: 'application/json', body: FIXTURE_TT })); // the data is back
     await page.click('#startup-reload');
-    await page.waitForSelector('#chips .chip', { state: 'attached', timeout: 15000 });
+    await page.waitForSelector('#filter .chip', { state: 'attached', timeout: 15000 });
     expect(await page.locator('#startup-error').count()).toBe(0);
     await page.close();
   });
@@ -2059,27 +2145,53 @@ describe('small things that were missing', () => {
     await page.close();
   });
 
-  it('on a phone the clock in the time bar is a button for the keyboard; on a desktop it is not a tab stop', async () => {
-    const phone = await open('', NOW, undefined, 'ja-JP', { viewport: { width: 390, height: 780 } });
-    const t = phone.locator('#tb-time');
-    expect(await t.getAttribute('role')).toBe('button');
-    expect(await t.getAttribute('tabindex')).toBe('0');
-    await t.focus();
-    expect(await t.getAttribute('aria-expanded')).toBe('false');
-    await phone.keyboard.press('Enter');
-    expect(await phone.evaluate(() => document.getElementById('timebar')!.classList.contains('open'))).toBe(true);
-    expect(await t.getAttribute('aria-expanded')).toBe('true');
-    await phone.keyboard.press('Space');
-    expect(await phone.evaluate(() => document.getElementById('timebar')!.classList.contains('open'))).toBe(false);
-    await phone.close();
-    const desk = await open();
-    expect(await desk.locator('#tb-time').getAttribute('tabindex')).toBe('-1');
-    await desk.close();
+  it('a station board follows the clock: the next minute, the times count down', async () => {
+    const page = await open();
+    await openBoard(page, '東京');
+    const firstRow = () => page.locator('#board-body .dep >> nth=0').textContent();
+    const before = await firstRow();
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 60_000));
+    await expect.poll(firstRow, { timeout: 4000 }).not.toBe(before);
+    await page.close();
+  });
+
+  it('keyboard focus stays on the same control when the panel is redrawn', async () => {
+    const page = await open();
+    await openBoard(page, '東京');
+    const id = await page.locator('#board-body .dep >> nth=1').getAttribute('data-train');
+    await page.locator('#board-body .dep >> nth=1').focus();
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 60_000)); // the board is drawn again
+    await expect.poll(() => page.locator('#board-body .dep >> nth=0').textContent(), { timeout: 4000 }).toContain('あと');
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.train)).toBe(id);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#trip-card .trip');
+    await page.locator('#delay-box [data-delay="+1"]').focus();
+    await page.keyboard.press('Enter'); // the delay box is drawn again with the new value
+    await expect.poll(() => page.locator('#delay-box .delay-v').textContent()).toContain('1');
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.delay)).toBe('+1');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.locator('#delay-box .delay-v').textContent()).toContain('2');
+    await page.close();
+  });
+
+  it('the clock is a real button: Enter and Space open and close the time controls', async () => {
+    const page = await open('', NOW, undefined, 'ja-JP', { viewport: { width: 390, height: 780 } });
+    const c = page.locator('#clock-btn');
+    expect(await c.evaluate((e) => e.tagName)).toBe('BUTTON');
+    await c.focus();
+    await page.keyboard.press('Enter');
+    expect(await c.getAttribute('aria-expanded')).toBe('true');
+    expect(await page.locator('#timebar').isVisible()).toBe(true);
+    await page.keyboard.press('Space');
+    expect(await c.getAttribute('aria-expanded')).toBe('false');
+    expect(await page.locator('#timebar').isHidden()).toBe(true);
+    await page.close();
   });
 
   it('choosing a line fits the whole line into the part of the map the panel leaves', async () => {
     const page = await open();
-    await page.click('[data-line=tohoku]');
+    await page.click('#filter [data-line=tohoku]');
     await page.waitForFunction(() => !(window as any).__app.map.isMoving(), null, { timeout: 8000 });
     await page.waitForTimeout(1500);
     await expect.poll(() => page.evaluate(() => !(window as any).__app.map.isMoving()), { timeout: 8000 }).toBe(true);
@@ -2160,11 +2272,11 @@ describe('tunnels and viaducts', () => {
     await expect.poll(placesOf, { timeout: 8000 }).toContain('tunnel');
     // and the dashed layer really shows it (the train is inside the tunnel, so the middle of the map is that stretch)
     await expect.poll(() => page.evaluate(() => (window as any).__app.map.queryRenderedFeatures(undefined, { layers: ['route-tunnel'] }).length), { timeout: 12000 }).toBeGreaterThan(0);
-    expect(await page.locator('#legend').textContent()).toContain('破線');
+    expect(await page.locator('#legend').textContent()).toContain('トンネル');
     await page.click('#lang [data-lang=en]');
-    expect(await page.locator('#legend').textContent()).toContain('Dashed');
+    expect(await page.locator('#legend').textContent()).toContain('Tunnel');
     await page.click('#lang [data-lang=zh]');
-    expect(await page.locator('#legend').textContent()).toContain('虚线');
+    expect(await page.locator('#legend').textContent()).toContain('隧道');
     await page.close();
   });
 });

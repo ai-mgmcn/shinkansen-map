@@ -7,7 +7,6 @@ import './style.css';
 import { framed, samePad, viewPadding, type Pad } from './layout';
 import { SHOW_MAX_AGE_MIN, escapeHtml, formatClock, isStale, renderAlerts } from './alerts';
 import { trainFreeze } from './section';
-import { trainLines } from './membership';
 import { loadDelays, loadNetwork, loadStatus } from './data';
 import { createClock, MAX_SPEED } from './clock';
 import { effectiveDelay, loadLocalDelays, saveLocalDelay, shiftedSec, withSharedSuspensions, type RemoteDelays } from './delay';
@@ -19,14 +18,16 @@ import { startupErrorHtml, startupLang } from './startup';
 import type { Network, StatusFile } from './types';
 import { followPlan } from './follow';
 import { motionMs } from './motion';
-import { departuresAt, nearGuide, nearestStations, searchStations, searchTrains, walkMinutes } from './search';
+import { nearGuide, nearestStations, searchStations, searchTrains, walkMinutes } from './search';
+import { findStation, linesAtStation, stationBoard, stationPoints } from './board';
+import { focusSelector } from './focus';
 import { MODEL_ZOOM, buildTrainModel, crossScale, isModelVisible, signOf } from './train';
 import { indexLine, segmentAt, type LineIndex } from './position';
 import { routeSegments } from './network/route';
-import { departuresFrom, nextDepartureIndex, parseTripHash, routeFeatures, tripHash, tripInfo } from './trip';
+import { parseTripHash, routeFeatures, tripHash, tripInfo } from './trip';
 import { placeFeatures } from './structure';
-import { fleetGeoJSON, fleetLabel, fleetSnapshot, fleetSummary, nearestTrains, trainTag, type FleetSnapshot, type FleetTrain } from './fleet';
-import { renderDelayControl, renderDepartures, renderFreshness, renderLineChips, nearStationLabel, renderNearby, renderReportBox, renderSearchResults, renderSourceNote, renderStationHits, renderStationOptions, renderTrainTag, renderTripCard, speedLabel } from './view';
+import { fleetGeoJSON, fleetSnapshot, nearestTrains, trainTag, type FleetSnapshot, type FleetTrain } from './fleet';
+import { nearStationLabel, renderBoard, renderDelayControl, renderFleetInfo, renderFreshness, renderLegend, renderLineFilter, renderReportBox, renderSearchResults, renderSourceNote, renderStationHits, renderTrainTag, renderTripCard, speedLabel } from './view';
 import { BASEMAP_KEY, basemapOf, nextBasemap, parseBasemap, type BasemapId } from './basemap';
 import { registerStations, LANGS, LANG_LABEL, STORAGE_KEY, detectLang, getLang, lineName, setLang, stationName, tr, trainTitle, type Lang } from './i18n';
 
@@ -100,7 +101,26 @@ const lineNames = () => new Map(network.lines.map((l) => [l.id, lineName(l)]));
 registerStations(network.lines);
 setLang(detectLang(localStorage.getItem(STORAGE_KEY), navigator.languages));
 
-const state = { lineId: null as string | null, station: null as string | null, trainId: null as string | null };
+// What the panel shows: home (search, the line filter), one station's departures (board), or one train (trip).
+type View = 'home' | 'board' | 'trip';
+const state = {
+  view: 'home' as View,
+  from: 'home' as Exclude<View, 'trip'>, // where "back" goes from a train
+  lineId: null as string | null, // the line filter (null = all lines)
+  station: null as string | null, // the station of the board
+  trainId: null as string | null,
+};
+const BOARD_ROWS = 12;
+let boardLimit = BOARD_ROWS;
+let boardNear: { distM: number; walkMin: number | null } | null = null; // the board was opened by "near me"
+
+/** Replace a part of the panel, keeping the keyboard focus on the same control (found again by its data attribute). */
+function swapHtml(el: HTMLElement, html: string) {
+  const a = document.activeElement as HTMLElement | null;
+  const sel = a && a !== el && el.contains(a) ? focusSelector(a.dataset) : null;
+  el.innerHTML = html;
+  if (sel) el.querySelector<HTMLElement>(sel)?.focus();
+}
 const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection;
 
 let basemap: BasemapId = parseBasemap(localStorage.getItem(BASEMAP_KEY));
@@ -136,6 +156,7 @@ if (import.meta.env.DEV) {
     near: () => (youMarker && nearStMarker ? { you: youMarker.getLngLat(), station: nearStMarker.getLngLat(), label: nearStMarker.getElement().textContent, lineCoords: ((nearData as GeoJSON.Feature).geometry as GeoJSON.LineString | undefined)?.coordinates.length ?? 0, hasLayer: !!map.getLayer('near-line') } : null),
     routeColor: () => (routeData as GeoJSON.FeatureCollection).features?.[0]?.properties?.color ?? null,
     padding: () => lastPad,
+    stationLngLat: (name: string) => { const s = findStation(network.lines, name)?.station; return s ? { lng: s.lng, lat: s.lat } : null; },
   };
 }
 
@@ -162,6 +183,7 @@ function initLayers() {
       features: network.lines.flatMap((l) => placeFeatures(l, { id: l.id, color: l.color })), // a tunnel is a stretch of its own: it is drawn dashed
     },
   });
+  map.addSource('stations', { type: 'geojson', data: stationPoints(network.lines) });
   map.addSource('fleet', { type: 'geojson', data: lastFleetGeo ?? empty });
   map.addSource('route', { type: 'geojson', data: routeData });
   map.addSource('body', { type: 'geojson', data: lastBody ?? empty });
@@ -174,6 +196,19 @@ function initLayers() {
   line('lines', 'lines', { 'line-color': ['get', 'color'], 'line-width': lineWidth, 'line-opacity': 0.9 }, overGround);
   // A tunnel: dashed, with no glow, so it does not look like a track on the ground (the page also says so in words).
   line('lines-tunnel', 'lines', { 'line-color': ['get', 'color'], 'line-width': lineWidth, 'line-opacity': 0.9, 'line-dasharray': [1.6, 1.6] }, underGround, 'butt');
+  // Stations: small rings that can be tapped (their names come from the base map). Hidden at country scale, where they would pile up.
+  map.addLayer({
+    id: 'stations',
+    type: 'circle',
+    source: 'stations',
+    minzoom: 6,
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 12, 6],
+      'circle-color': '#ffffff',
+      'circle-stroke-color': ['get', 'color'],
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, 1.5, 12, 3],
+    },
+  });
   // Fleet dots fade out as the 3D models fade in.
   // Trains outside the focused line are faded. MapLibre wants the zoom expression at the top, with the data expression inside its stops.
   const fadeDim: maplibregl.ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], MODEL_ZOOM - 0.6, ['case', ['get', 'off'], 0.28, 1], MODEL_ZOOM, 0];
@@ -219,11 +254,12 @@ syncZoom();
 function focusLines() {
   if (!layersReady) return;
   const trip = state.trainId !== null;
-  const dim = state.lineId ? 0.14 : 0.9;
-  const expr = (on: number, off: number): maplibregl.ExpressionSpecification => ['case', ['==', ['get', 'id'], state.lineId ?? ''], on, off];
-  map.setPaintProperty('lines', 'line-opacity', expr(trip ? 0.3 : 1, dim));
-  map.setPaintProperty('lines-tunnel', 'line-opacity', expr(trip ? 0.3 : 1, dim));
-  map.setPaintProperty('lines-glow', 'line-opacity', expr(trip ? 0.12 : 0.45, state.lineId ? 0.05 : 0.35));
+  // A train is open: every line steps back behind its route. Otherwise the filtered line stands out, or every line is shown.
+  const on = (a: number, b: number, c: number): maplibregl.ExpressionSpecification | number =>
+    trip ? a : state.lineId ? ['case', ['==', ['get', 'id'], state.lineId], b, c] : b;
+  map.setPaintProperty('lines', 'line-opacity', on(0.3, 1, 0.14));
+  map.setPaintProperty('lines-tunnel', 'line-opacity', on(0.3, 1, 0.14));
+  map.setPaintProperty('lines-glow', 'line-opacity', on(0.12, state.lineId ? 0.45 : 0.35, 0.05));
 }
 
 function setRoute(data: GeoJSON.Feature | GeoJSON.FeatureCollection) {
@@ -232,48 +268,85 @@ function setRoute(data: GeoJSON.Feature | GeoJSON.FeatureCollection) {
 }
 
 // ---------- side panel ----------
-function renderPicker() {
-  const line = network.lines.find((l) => l.id === state.lineId);
-  $('chips').innerHTML = renderLineChips(network.lines, state.lineId);
-  const sel = $<HTMLSelectElement>('station');
-  sel.innerHTML = renderStationOptions(line, state.station);
-  sel.disabled = !line;
-  // Only what is needed now: the station and the times appear once a line is chosen.
-  $('station-row').hidden = !line;
-  $('deps').hidden = !line;
-  $('idle-hint').hidden = !!line;
-  const nowSec = clock.daySec();
-  if (line && state.station) {
-    const deps = departuresFrom(timetable, line.id, state.station);
-    $('deps').innerHTML = renderDepartures(deps, nowSec, state.trainId, line.color, line);
-    // Scroll only the list (scrollIntoView would also scroll the line chips out of view).
-    const target = $('deps').children[nextDepartureIndex(deps, nowSec)] as HTMLElement | undefined;
-    if (target) $('deps').scrollTop = target.offsetTop - $('deps').clientHeight / 2 + target.offsetHeight / 2;
-  } else {
-    $('deps').innerHTML = `<div class="empty">${escapeHtml(tr('deps.pick'))}</div>`;
-  }
+function showView(v: View) {
+  state.view = v;
+  $('home').hidden = v !== 'home';
+  $('board').hidden = v !== 'board';
+  $('trip').hidden = v !== 'trip';
+  $('panel').classList.toggle('has-trip', v === 'trip');
+  $('panel-body').scrollTop = 0;
 }
 
-$('chips').addEventListener('click', (e) => {
+let lastFilterHtml = '';
+function renderHome() {
+  const html = renderLineFilter(network.lines, state.lineId);
+  if (html !== lastFilterHtml) swapHtml($('filter'), (lastFilterHtml = html));
+  const searching = $<HTMLInputElement>('search').value.trim() !== '';
+  $('home-main').hidden = searching;
+}
+
+$('filter').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-line]')?.dataset.line;
-  if (!id) return;
-  state.lineId = id;
-  state.station = null;
-  clearTrip(false);
-  renderPicker();
+  if (id === undefined) return;
+  state.lineId = id === '' || id === state.lineId ? null : id;
+  renderHome();
   focusLines();
-  const path = network.lines.find((l) => l.id === id)!.path;
-  const b = path.reduce((acc, p) => acc.extend(p), new maplibregl.LngLatBounds(path[0], path[0]));
-  map.fitBounds(b, { padding: fitPadding(), pitch: 40, duration: motion(1200) });
+  renderFleet();
+  const line = network.lines.find((l) => l.id === state.lineId);
+  if (line) {
+    const b = line.path.reduce((acc, p) => acc.extend(p), new maplibregl.LngLatBounds(line.path[0], line.path[0]));
+    map.fitBounds(b, { padding: fitPadding(), pitch: 40, duration: motion(1200) });
+  } else if (map.getZoom() > 7) {
+    map.flyTo({ center: [137.5, 36.4], zoom: 5.4, pitch: 35, bearing: -6, duration: motion(1200), ...clearOfPanel() });
+  }
 });
-$('station').addEventListener('change', (e) => {
-  state.station = (e.target as HTMLSelectElement).value || null;
-  renderPicker();
-});
-$('deps').addEventListener('click', (e) => {
-  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-train]')?.dataset.train;
+
+// ---------- one station: its next trains on every line ----------
+let lastBoardKey = '';
+function renderBoardView(force = false) {
+  if (state.view !== 'board' || !state.station) return;
+  const nowSec = clock.daySec();
+  // Redrawn when the minute changes (the "in 5 min" counts down), or when something it shows changed.
+  const key = [state.station, Math.floor(nowSec / 60), boardLimit, getLang(), boardNear?.distM ?? ''].join('|');
+  if (!force && key === lastBoardKey) return;
+  lastBoardKey = key;
+  const rows = stationBoard(timetable, network.lines, state.station, nowSec, boardLimit + 1);
+  swapHtml($('board-body'), renderBoard(state.station, linesAtStation(network.lines, state.station), rows.slice(0, boardLimit), nowSec, { ...(boardNear ?? {}), more: rows.length > boardLimit }));
+}
+
+/** Show a station's departures and go there. `near` = it was found by "near me" (the guide on the map stays). */
+function openStation(name: string, near: { distM: number; walkMin: number | null } | null = null) {
+  const at = findStation(network.lines, name);
+  if (!at) return;
+  if (!near) clearNear();
+  if (state.trainId) clearTrip(false, false);
+  state.station = name;
+  boardLimit = BOARD_ROWS;
+  boardNear = near;
+  showView('board');
+  renderBoardView(true);
+  setSheet(true);
+  if (!near) map.flyTo({ center: [at.station.lng, at.station.lat], zoom: Math.max(map.getZoom(), 10), pitch: 40, duration: motion(1200), ...clearOfPanel() });
+}
+
+function closeBoard() {
+  clearNear();
+  state.station = null;
+  showView('home');
+  renderHome();
+}
+
+$('board-body').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.closest('[data-more]')) {
+    boardLimit += BOARD_ROWS;
+    renderBoardView(true);
+    return;
+  }
+  const id = t.closest<HTMLElement>('[data-train]')?.dataset.train;
   if (id) selectTrain(id, true);
 });
+$('board-back').addEventListener('click', closeBoard);
 $('back').addEventListener('click', () => clearTrip(true));
 window.addEventListener('hashchange', () => {
   const id = parseTripHash(location.hash);
@@ -294,19 +367,26 @@ function clearMarkers() {
   syncTags([]);
 }
 
-function clearTrip(updateHash: boolean) {
+/** Close the open train. `goBack`: show what was there before it (the station it was picked from, or home). */
+function clearTrip(updateHash: boolean, goBack = true) {
   state.trainId = null;
   clearMarkers();
   model = null;
   lastBody = null;
   setRoute(empty);
   source('body')?.setData(empty);
-  $('trip').hidden = true;
-  $('panel').classList.remove('has-trip');
-  $('picker').hidden = false;
   if (updateHash && location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (goBack) {
+    if (state.from === 'board' && state.station) {
+      showView('board');
+      renderBoardView(true);
+    } else {
+      showView('home');
+      renderHome();
+    }
+  }
+  setFleet(true); // with no train open, every train is on the map
   focusLines();
-  renderPicker();
 }
 
 function selectTrain(id: string, updateHash: boolean) {
@@ -314,11 +394,10 @@ function selectTrain(id: string, updateHash: boolean) {
   const idx = train && indices.get(train.line);
   if (!train || !idx) return;
   if (fleetOn) setFleet(false);
-  clearNear();
+  if (state.view !== 'trip') state.from = state.view === 'board' ? 'board' : 'home';
+  if (state.from !== 'board') clearNear();
   clearMarkers();
   state.trainId = id;
-  state.lineId = trainLines(train)[0]!;
-  state.station = train.stops[0]!.station;
   if (updateHash) history.replaceState(null, '', tripHash(id));
 
   const color = idx.line.color;
@@ -347,9 +426,7 @@ function selectTrain(id: string, updateHash: boolean) {
   me = new maplibregl.Marker({ element: meEl }).setLngLat([start.lng, start.lat]).addTo(map);
 
   renderReport();
-  $('panel').classList.add('has-trip');
-  $('picker').hidden = true;
-  $('trip').hidden = false;
+  showView('trip');
   focusLines();
   tick(); // fill the card now instead of waiting for the next second
   map.flyTo({ center: [start.lng, start.lat], zoom: MODEL_ZOOM + 0.6, pitch: 62, bearing: start.bearing, duration: motion(1600), ...clearOfPanel() });
@@ -391,7 +468,6 @@ function syncTags(list: FleetTrain[]) {
 
 function setFleet(on: boolean) {
   fleetOn = on;
-  $('fleet-btn').setAttribute('aria-pressed', String(on));
   if (!on) {
     lastFleet = null;
     lastFleetGeo = null;
@@ -406,17 +482,11 @@ function setFleet(on: boolean) {
 }
 
 function renderFleet() {
-  const info = $('fleet-info');
-  $('fleet-btn').textContent = fleetLabel(lastFleet, fleetOn);
-  if (!fleetOn) {
-    info.hidden = true;
-    return;
-  }
+  if (!fleetOn) return;
   const snap = fleetSnapshot(timetable, indices, liveStatus(), clock.now(), state.lineId, delaySecOf);
   lastFleet = snap;
-  $('fleet-btn').textContent = fleetLabel(snap, true);
-  info.hidden = false;
-  info.textContent = fleetSummary(snap);
+  const info = renderFleetInfo(snap, network.lines.find((l) => l.id === state.lineId));
+  if ($('fleet-info').textContent !== info) $('fleet-info').textContent = info;
   lastFleetGeo = fleetGeoJSON(snap, state.lineId);
   source('fleet')?.setData(lastFleetGeo);
 
@@ -433,22 +503,25 @@ function renderFleet() {
   } else {
     syncTags([]);
     if (lastBody) {
-    lastBody = null;
-    source('body')?.setData(empty);
+      lastBody = null;
+      source('body')?.setData(empty);
     }
   }
 }
 
-$('fleet-btn').addEventListener('click', () => {
-  if (state.trainId) clearTrip(true);
-  const turnOn = !fleetOn;
-  setFleet(turnOn);
-  if (turnOn && map.getZoom() > 8) map.flyTo({ center: [137.5, 36.4], zoom: 5.4, pitch: 35, bearing: -6, duration: motion(1400), ...clearOfPanel() });
+// A tap on the map: a train opens that train, a station opens its departures. A train wins where both are under the finger.
+const TAP_PX = 10;
+map.on('click', (e) => {
+  if (!layersReady) return;
+  const box: [maplibregl.PointLike, maplibregl.PointLike] = [[e.point.x - TAP_PX, e.point.y - TAP_PX], [e.point.x + TAP_PX, e.point.y + TAP_PX]];
+  const hit = map.queryRenderedFeatures(box, { layers: ['fleet-dots', 'stations'] });
+  const train = hit.find((f) => f.layer.id === 'fleet-dots')?.properties?.id as string | undefined;
+  if (train) return selectTrain(train, true);
+  const station = hit.find((f) => f.layer.id === 'stations')?.properties?.name as string | undefined;
+  if (station) openStation(station);
 });
-map.on('click', 'fleet-dots', (e) => {
-  const id = e.features?.[0]?.properties?.id as string | undefined;
-  if (id) selectTrain(id, true);
-});
+map.on('mouseenter', 'stations', () => (map.getCanvas().style.cursor = 'pointer'));
+map.on('mouseleave', 'stations', () => (map.getCanvas().style.cursor = ''));
 const fleetPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'train-popup', offset: 12 });
 map.on('mousemove', 'fleet-dots', (e) => {
   const f = e.features?.[0];
@@ -493,6 +566,9 @@ function tick() {
   const clockText = formatClock(nowSec);
   if ($('clock').textContent !== clockText) $('clock').textContent = clockText;
   syncTimeBar(nowSec);
+  // Lists that say "in 5 min" count down with the clock (they used to stay as they were until the next click).
+  renderBoardView();
+  runSearch();
 
   const train = state.trainId ? trains.get(state.trainId) : undefined;
   const idx = train && indices.get(train.line);
@@ -508,9 +584,9 @@ function tick() {
   if (lastStopsTrain !== train.id) stopsExpanded = false; // another train: the stop list starts folded again
   lastStopsTrain = train.id;
   const cardHtml = renderTripCard(info, idx.line, trainTitle(idx.line, info.dest, undefined, train), delay.min, stopsExpanded);
-  if (cardHtml !== lastCard) $('trip-card').innerHTML = lastCard = cardHtml; // the card is redrawn when anything in it changes
+  if (cardHtml !== lastCard) swapHtml($('trip-card'), (lastCard = cardHtml)); // redrawn when anything in it changes; a focused stop keeps its focus
   const delayHtml = renderDelayControl(delay);
-  if (delayHtml !== lastDelayHtml) $('delay-box').innerHTML = lastDelayHtml = delayHtml;
+  if (delayHtml !== lastDelayHtml) swapHtml($('delay-box'), (lastDelayHtml = delayHtml));
   const disHtml = dis ? renderAlerts({ ...status, updatedAt: now.toISOString(), lines: [dis] }, lineNames(), now, (id, ja) => { const l = network.lines.find((x) => x.id === id); return l ? stationName(l, ja) : ja; }) : '';
   if (disHtml !== lastDisHtml) $('disruption').innerHTML = lastDisHtml = disHtml; // not rebuilt every tick: a selection in it survives, and a screen reader hears it once
 
@@ -555,11 +631,13 @@ function renderLangButtons() {
 function applyLang() {
   document.documentElement.lang = getLang();
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => (el.textContent = tr(el.dataset.i18n!)));
-  $('station').setAttribute('aria-label', tr('h.station'));
   $('tb-live').querySelector('span')!.textContent = tr('time.live');
   $('lang').setAttribute('aria-label', tr('lang.label'));
   renderLangButtons();
-  renderPicker();
+  lastFilterHtml = '';
+  renderHome();
+  renderBoardView(true);
+  $('legend').innerHTML = renderLegend();
   renderNotes();
   renderFleet();
   lastCard = '';
@@ -575,8 +653,9 @@ function applyLang() {
       if (attr && key) el.setAttribute(attr, tr(key));
     }
   });
-  runSearch();
-  const line = state.lineId ? network.lines.find((l) => l.id === state.lineId) : undefined;
+  runSearch(true);
+  const open = state.trainId ? trains.get(state.trainId) : undefined;
+  const line = open ? indices.get(open.line)?.line : undefined;
   if (line) for (const sm of stationMarkers) sm.el.querySelector('span')!.textContent = stationName(line, sm.name);
   tagMarkers.forEach((t) => (t.html = '')); // re-render the labels in the new language
   tick();
@@ -642,9 +721,16 @@ window.addEventListener('online', () => void refreshData());
 
 // ---------- search and stations near me ----------
 const lineOfTrain = (id: string) => indices.get(id)?.line;
-function runSearch() {
+let lastSearchKey = '';
+/** The results of the search box. Redrawn when the text changes, and every minute (they say "running" / "in 5 min"). */
+function runSearch(force = false) {
   const q = $<HTMLInputElement>('search').value;
   const box = $('search-results');
+  const nowSec = clock.daySec();
+  const key = `${q}|${Math.floor(nowSec / 60)}|${getLang()}`;
+  if (!force && key === lastSearchKey) return;
+  lastSearchKey = key;
+  $('home-main').hidden = q.trim() !== '';
   if (q.trim() === '') {
     box.hidden = true;
     box.innerHTML = '';
@@ -652,29 +738,18 @@ function runSearch() {
   }
   box.hidden = false;
   const stations = searchStations(network.lines, q);
-  const trainsFound = searchTrains(timetable.trains, lineOfTrain, q, clock.daySec());
-  box.innerHTML = stations.length + trainsFound.length === 0 ? renderSearchResults([], lineOfTrain, clock.daySec()) : renderStationHits(stations) + (trainsFound.length ? renderSearchResults(trainsFound, lineOfTrain, clock.daySec()) : '');
+  const trainsFound = searchTrains(timetable.trains, lineOfTrain, q, nowSec);
+  swapHtml(box, stations.length + trainsFound.length === 0 ? renderSearchResults([], lineOfTrain, nowSec) : renderStationHits(stations) + (trainsFound.length ? renderSearchResults(trainsFound, lineOfTrain, nowSec) : ''));
 }
-$('search').addEventListener('input', runSearch);
-
-/** A station chosen from a search: show it in the picker (its line, the station and the next trains) and go there. */
-function openStation(lineId: string, name: string) {
-  const line = network.lines.find((l) => l.id === lineId);
-  const st = line?.stations.find((s) => s.name === name);
-  if (!line || !st) return;
-  clearNear();
-  if (state.trainId) clearTrip(false);
-  state.lineId = line.id;
-  state.station = name;
-  $<HTMLInputElement>('search').value = '';
-  runSearch();
-  renderPicker();
-  focusLines();
-  map.flyTo({ center: [st.lng, st.lat], zoom: 9.5, pitch: 40, duration: motion(1200), ...clearOfPanel() });
-}
+$('search').addEventListener('input', () => runSearch(true));
 $('search-results').addEventListener('click', (e) => {
   const hit = (e.target as HTMLElement).closest<HTMLElement>('[data-hit-station]');
-  if (hit) return openStation(hit.dataset.hitLine!, hit.dataset.hitStation!);
+  if (hit) {
+    // the board takes the place of the search: back from it is the plain home view (a train keeps its results, to pick another)
+    $<HTMLInputElement>('search').value = '';
+    runSearch(true);
+    return openStation(hit.dataset.hitStation!);
+  }
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-train]')?.dataset.train;
   if (id) selectTrain(id, true);
 });
@@ -691,8 +766,8 @@ function clearNear() {
   nearInfo = null;
   nearData = empty;
   source('near')?.setData(empty);
-  $('near-results').hidden = true;
-  $('near-results').innerHTML = '';
+  boardNear = null;
+  $('near-msg').hidden = true;
 }
 function labelNear() {
   if (youMarker) youMarker.getElement().querySelector('span')!.textContent = tr('near.you');
@@ -704,10 +779,9 @@ function stationLabelOf(ja: string) {
 }
 
 $('near-btn').addEventListener('click', () => {
-  const box = $('near-results');
   const fail = () => {
-    box.hidden = false;
-    box.innerHTML = `<div class="empty">${escapeHtml(tr('near.denied'))}</div>`;
+    $('near-msg').hidden = false;
+    $('near-msg').textContent = tr('near.denied');
   };
   if (!navigator.geolocation) return fail();
   navigator.geolocation.getCurrentPosition(
@@ -716,8 +790,7 @@ $('near-btn').addEventListener('click', () => {
       const [n] = nearestStations(network.lines, here.lng, here.lat, 1);
       if (!n) return fail();
       clearNear();
-      box.hidden = false;
-      box.innerHTML = renderNearby(n.station.name, n.distM, departuresAt(timetable, n.station.name, clock.daySec()), clock.daySec(), n.line);
+      openStation(n.station.name, { distM: n.distM, walkMin: walkMinutes(n.distM) }); // its departures, with how far it is
 
       const you = document.createElement('div');
       you.className = 'you';
@@ -735,24 +808,16 @@ $('near-btn').addEventListener('click', () => {
       nearData = g.line;
       source('near')?.setData(g.line);
       map.fitBounds(g.bounds, { padding: fitPadding(), maxZoom: 15, duration: motion(1200) });
-      collapseSheetOnPhone();
     },
     fail,
     { timeout: 8000, maximumAge: 60_000 },
   );
 });
-$('near-results').addEventListener('click', (e) => {
-  if ((e.target as HTMLElement).closest('[data-near="clear"]')) clearNear();
-});
-$('near-results').addEventListener('click', (e) => {
-  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-train]')?.dataset.train;
-  if (id) selectTrain(id, true);
-});
 
-// ---------- time bar (replay) ----------
+// ---------- time (replay): opened from the clock ----------
 const SPEEDS = [1, 60, 600, MAX_SPEED];
 function renderSpeeds() {
-  $('tb-speeds').innerHTML = SPEEDS.map((n) => `<button type="button" data-speed="${n}" aria-pressed="${clock.speed() === n && !clock.isLive()}">${speedLabel(n)}</button>`).join('');
+  swapHtml($('tb-speeds'), SPEEDS.map((n) => `<button type="button" data-speed="${n}" aria-pressed="${clock.speed() === n && !clock.isLive()}">${speedLabel(n)}</button>`).join(''));
 }
 function syncTimeBar(nowSec: number) {
   const live = clock.isLive();
@@ -760,14 +825,23 @@ function syncTimeBar(nowSec: number) {
   if ($('tb-time').textContent !== hm) $('tb-time').textContent = hm;
   $('tb-live').classList.toggle('on', live);
   $('tb-live').setAttribute('aria-pressed', String(live));
+  // The clock says when it is not the real time: paused, or replaying at a speed.
+  const mode = live ? '' : clock.speed() === 0 ? '⏸' : speedLabel(clock.speed());
+  if ($('clock-mode').textContent !== mode) $('clock-mode').textContent = mode;
+  $('clock-mode').hidden = live;
+  $('clock-btn').classList.toggle('replay', !live);
   const slider = $<HTMLInputElement>('tb-slider');
   if (document.activeElement !== slider) slider.value = String(Math.min(nowSec, 86340));
 }
+const timeChanged = () => {
+  renderSpeeds();
+  renderBoardView(true);
+  runSearch(true);
+};
 $('tb-slider').addEventListener('input', (e) => {
   clock.goTo(Number((e.target as HTMLInputElement).value));
   clock.setSpeed(0);
-  renderSpeeds();
-  renderPicker();
+  timeChanged();
 });
 $('tb-speeds').addEventListener('click', (e) => {
   const n = (e.target as HTMLElement).closest<HTMLElement>('[data-speed]')?.dataset.speed;
@@ -777,8 +851,23 @@ $('tb-speeds').addEventListener('click', (e) => {
 });
 $('tb-live').addEventListener('click', () => {
   clock.live();
-  renderSpeeds();
-  renderPicker();
+  timeChanged();
+});
+function setTimebar(open: boolean) {
+  $('timebar').hidden = !open;
+  $('clock-btn').setAttribute('aria-expanded', String(open));
+}
+$('clock-btn').addEventListener('click', () => setTimebar($('clock-btn').getAttribute('aria-expanded') !== 'true'));
+// Closed again by Escape, or by a tap anywhere else.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('timebar').hidden) {
+    setTimebar(false);
+    $('clock-btn').focus();
+  }
+});
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target as Node;
+  if (!$('timebar').hidden && !$('timebar').contains(t) && !$('clock-btn').contains(t)) setTimebar(false);
 });
 
 // ---------- bottom sheet (phones) ----------
@@ -793,6 +882,7 @@ $('sheet-handle').addEventListener('click', () => setSheet($('panel').classList.
 
 // ---------- start (last: everything above must be defined first) ----------
 applyLang();
+setFleet(true); // the first screen already has every train moving (a train in the address is opened just below)
 // 4 times a second so moving dots and trains glide instead of jumping once a second.
 setInterval(() => {
   tick();
@@ -861,23 +951,6 @@ $('style-btn').addEventListener('click', () => {
   map.setStyle(basemapOf(basemap).url, { diff: false });
   renderStyleButton();
 });
-
-// On phones the slider and speeds stay folded away until the time is tapped.
-// On a phone the clock in the time bar opens the slider: it is a button for the keyboard and for screen readers, too.
-const toggleTimebar = () => {
-  const open = $('timebar').classList.toggle('open');
-  $('tb-time').setAttribute('aria-expanded', String(open));
-};
-$('tb-time').addEventListener('click', toggleTimebar);
-$('tb-time').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    toggleTimebar();
-  }
-});
-const syncTimeButton = () => $('tb-time').setAttribute('tabindex', isNarrow() ? '0' : '-1'); // no stray tab stop where the slider is always shown
-syncTimeButton();
-window.addEventListener('resize', syncTimeButton);
 
 // A stop in the list of the selected train: fly to that station.
 function flyToStop(name: string) {

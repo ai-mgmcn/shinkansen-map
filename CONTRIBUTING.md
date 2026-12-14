@@ -36,6 +36,8 @@ the demo timetable above the page shows a "Demo timetable" notice. `VITE_DATA_UR
 | Position of a train, stops, phases | `src/position.ts`, `src/train.ts`, `src/trip.ts` | `test/position.test.ts`, `test/train.test.ts`, `test/trip.test.ts` |
 | Track, stations, tunnels, viaducts | `src/network/*`, `scripts/build-network.ts`, `scripts/fetch-*.mjs` | `test/graph.test.ts`, `test/structures.test.ts` |
 | What the panel shows (cards, notes, alerts) | `src/view.ts`, `src/alerts.ts` | `test/view.test.ts`, `test/alerts.test.ts` |
+| A station's departure board, the tappable stations | `src/board.ts` | `test/board.test.ts` |
+| Keeping keyboard focus when the panel is redrawn | `src/focus.ts` | `test/focus.test.ts` |
 | Text in the three languages | `src/i18n.ts` | `test/i18n.test.ts` |
 | Camera, panel layout | `src/layout.ts`, `src/follow.ts` | `test/layout.test.ts`, `test/follow.test.ts` |
 | Reading the daily files, reloading on a new day | `src/data.ts`, `src/timetable-source.ts`, `src/refresh.ts` | matching `test/*.test.ts` |

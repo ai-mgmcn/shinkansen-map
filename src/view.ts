@@ -3,46 +3,17 @@ import { escapeHtml as e } from './alerts';
 import type { Delay } from './delay';
 import type { Freshness } from './freshness';
 import { lineName, lineShort, stationName, tr, trainTitle } from './i18n';
-import type { StationHit, SearchHit, StationDeparture } from './search';
-import { formatDuration, formatHm, type Departure, type TripInfo } from './trip';
-import type { TrainTag } from './fleet';
+import { fleetSummary } from './fleet';
+import type { BoardRow } from './board';
+import type { FleetSnapshot, TrainTag } from './fleet';
+import type { StationHit, SearchHit } from './search';
+import { formatDuration, formatHm, type TripInfo } from './trip';
 import { placeAt } from './structure';
 import type { NetLine } from './types';
 
-export function renderLineChips(lines: NetLine[], selected: string | null): string {
-  return lines
-    .map((l) => {
-      const on = l.id === selected;
-      return `<button class="chip${on ? ' on' : ''}" data-line="${e(l.id)}" style="--c:${e(l.color)}" aria-pressed="${on}">` +
-        `<i></i>${e(lineShort(l))}</button>`;
-    })
-    .join('');
-}
 
-export function renderStationOptions(line: NetLine | undefined, selected: string | null): string {
-  if (!line) return `<option value="">${e(tr('station.needLine'))}</option>`;
-  const head = `<option value=""${selected ? '' : ' selected'}>${e(tr('station.choose'))}</option>`;
-  // A terminus in the middle of the order still departs, so every station is offered.
-  return head + line.stations.map((s) => `<option value="${e(s.name)}"${s.name === selected ? ' selected' : ''}>${e(stationName(line, s.name))}</option>`).join('');
-}
 
-function badge(d: Departure, nowSec: number, endSec: number | undefined): string {
-  if (d.dep > nowSec) return `<span class="tag soon">${e(tr('dep.in', { d: formatDuration(d.dep - nowSec) }))}</span>`;
-  if (endSec !== undefined && nowSec > endSec) return `<span class="tag done">${e(tr('dep.done'))}</span>`;
-  return `<span class="tag live">${e(tr('dep.live'))}</span>`;
-}
 
-export function renderDepartures(deps: Departure[], nowSec: number, selectedId: string | null, color = '#888', line?: NetLine): string {
-  if (deps.length === 0) return `<div class="empty">${e(tr('deps.none'))}</div>`;
-  return deps
-    .map((d) => {
-      const end = d.train.stops[d.train.stops.length - 1]?.arr;
-      const on = d.train.id === selectedId;
-      return `<button class="dep${on ? ' on' : ''}" data-train="${e(d.train.id)}" style="--c:${e(color)}">` +
-        `<b>${e(formatHm(d.dep))}</b><span>${e(tr('dep.to', { dest: line ? stationName(line, d.dest) : d.dest }))}</span>${badge(d, nowSec, end)}</button>`;
-    })
-    .join('');
-}
 
 const phaseLabel = (p: TripInfo['phase']) => tr(`phase.${p}`);
 
@@ -215,11 +186,6 @@ export function renderSearchResults(hits: SearchHit[], lineOf: (id: string) => N
     .join('');
 }
 
-/** The next trains at the station nearest the user. */
-export function renderNearby(station: string, distM: number, deps: StationDeparture[], nowSec: number, line?: NetLine): string {
-  const heading = `<div class="near-top"><h3 class="near-h">${e(tr('near.heading', { station: line ? stationName(line, station) : station, d: formatDistance(distM) }))}</h3><button type="button" class="near-x" data-near="clear" aria-label="${e(tr('near.clear'))}" title="${e(tr('near.clear'))}">×</button></div>`;
-  return heading + (deps.length === 0 ? `<div class="empty">${e(tr('near.none'))}</div>` : renderDepartures(deps, nowSec, null, line?.color, line));
-}
 
 /** A warning when the timetable is not today's; nothing otherwise. */
 export function renderFreshness(f: Freshness): string {
@@ -256,4 +222,46 @@ export function renderStationHits(hits: StationHit[]): string {
         `<b class="pin">${e(tr('search.station'))}</b><span>${e(stationName(h.line, h.station.name))}<small>${e(lineName(h.line))}</small></span></button>`,
     )
     .join('');
+}
+
+/** The line filter: "all" first, then one button per line. The chosen one is pressed. Buttons wrap (no sideways scrolling). */
+export function renderLineFilter(lines: NetLine[], selected: string | null): string {
+  const btn = (id: string, label: string, color: string | null) => {
+    const on = (selected ?? '') === id;
+    return `<button type="button" class="chip${on ? ' on' : ''}" data-line="${e(id)}"${color ? ` style="--c:${e(color)}"` : ''} aria-pressed="${on}">${color ? '<i></i>' : ''}${e(label)}</button>`;
+  };
+  return btn('', tr('filter.all'), null) + lines.map((l) => btn(l.id, lineShort(l), l.color)).join('');
+}
+
+/** One line above the filter: which lines are shown and how many trains run on them now. */
+export function renderFleetInfo(snap: FleetSnapshot, line?: NetLine): string {
+  return `${e(line ? lineShort(line) : tr('fleet.scope.all'))}${e(tr('fleet.sep'))}${e(fleetSummary(snap))}`;
+}
+
+/** A station's departure board: its name and lines, how far the user is (after "near me"), then the next trains on every line. */
+export function renderBoard(station: string, lines: NetLine[], rows: BoardRow[], nowSec: number, o: { distM?: number; walkMin?: number | null; more?: boolean } = {}): string {
+  const nameLine = lines[0];
+  const name = nameLine ? stationName(nameLine, station) : station;
+  const chips = lines.map((l) => `<span class="line-tag" style="--c:${e(l.color)}"><i></i>${e(lineShort(l))}</span>`).join('');
+  const nearText = o.distM === undefined ? null : [tr('board.near', { d: formatDistance(o.distM) }), o.walkMin == null ? null : tr('near.walk', { m: o.walkMin })].filter(Boolean).join(' · ');
+  const near = nearText ? `<p class="board-near">${e(nearText)}</p>` : '';
+  const head = `<h2 class="board-h">${e(tr('board.title', { station: name }))}</h2><div class="line-tags">${chips}</div>${near}`;
+  if (rows.length === 0) return head + `<div class="empty">${e(tr('board.none'))}</div>`;
+  const manyLines = lines.length > 1; // at a one-line station the line name on every row says nothing new
+  const list = rows
+    .map((r) => {
+      const title = trainTitle(r.line, r.dest, undefined, r.train);
+      return (
+        `<button type="button" class="dep" data-train="${e(r.train.id)}" style="--c:${e(r.line.color)}">` +
+        `<b>${e(formatHm(r.dep))}</b><span>${e(title)}${manyLines ? `<small>${e(lineShort(r.line))}</small>` : ''}</span>` +
+        `<span class="tag soon">${e(r.dep > nowSec ? tr('dep.in', { d: formatDuration(r.dep - nowSec) }) : tr('dep.now'))}</span></button>`
+      );
+    })
+    .join('');
+  return head + `<div class="deps">${list}</div>` + (o.more ? `<button type="button" class="ghost more" data-more="board">${e(tr('board.more'))}</button>` : '');
+}
+
+/** What the map's lines mean: a short key with a sample of each kind of line. */
+export function renderLegend(): string {
+  return `<span class="key"><i class="key-ground"></i>${e(tr('legend.ground'))}</span><span class="key"><i class="key-tunnel"></i>${e(tr('legend.tunnel'))}</span>`;
 }

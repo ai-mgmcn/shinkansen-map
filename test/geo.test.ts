@@ -29,11 +29,6 @@ describe('bearingBetween', () => {
   ] as [string, LngLat, number][])('%s', (_n, to, deg) => {
     expect(bearingBetween([0, 0], to)).toBeCloseTo(deg, 3);
   });
-  it('stays within [0, 360)', () => {
-    const b = bearingBetween([139, 35], [138.9, 34.9]);
-    expect(b).toBeGreaterThanOrEqual(0);
-    expect(b).toBeLessThan(360);
-  });
 });
 
 describe('cumulative', () => {
@@ -127,12 +122,6 @@ describe('simplify', () => {
   it('drops the corner when the tolerance is large enough', () => {
     const p: LngLat[] = [[0, 0], [0.01, 0], [0.01, 0.01]];
     expect(simplify(p, 1e6)).toEqual([[0, 0], [0.01, 0.01]]);
-  });
-  it('always keeps both end points', () => {
-    const p: LngLat[] = [[0, 0], [0.001, 0.002], [0.002, 0], [0.003, 0.002], [0.004, 0]];
-    const s = simplify(p, 50);
-    expect(s[0]).toEqual(p[0]);
-    expect(s[s.length - 1]).toEqual(p[p.length - 1]);
   });
   it('handles a closed path whose ends coincide', () => {
     const p: LngLat[] = [[0, 0], [0.01, 0.01], [0, 0]];

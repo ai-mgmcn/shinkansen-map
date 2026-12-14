@@ -36,7 +36,7 @@ describe('message tables', () => {
   it('really are translated: no English or Chinese entry equals the Japanese one (bar names/symbols)', () => {
     const same = new Set(['note.osm', 'fleet.sep']);
     for (const key of Object.keys(MESSAGES.ja)) {
-      if (same.has(key) || key === 'trip.back') continue;
+      if (same.has(key)) continue;
       expect(MESSAGES.en[key], key).not.toBe(MESSAGES.ja[key]);
     }
   });
@@ -44,12 +44,12 @@ describe('message tables', () => {
 
 describe('tr', () => {
   it('fills placeholders', () => {
-    expect(tr('fleet.count', { n: 7 })).toBe('全列車 7');
-    expect(tr('fleet.count', { n: 7 }, 'en')).toBe('All trains 7');
-    expect(tr('fleet.count', { n: 7 }, 'zh')).toBe('全部列车 7');
+    expect(tr('board.title', { station: '東京' })).toBe('東京駅を出る列車');
+    expect(tr('board.title', { station: 'Tokyo' }, 'en')).toBe('Trains leaving Tokyo');
+    expect(tr('board.title', { station: '东京' }, 'zh')).toBe('从东京站出发的列车');
   });
   it('leaves a placeholder it has no value for', () => {
-    expect(tr('fleet.count')).toBe('全列車 {n}');
+    expect(tr('board.title')).toBe('{station}駅を出る列車');
   });
   it('returns the key for an unknown message', () => {
     expect(tr('no.such.key')).toBe('no.such.key');

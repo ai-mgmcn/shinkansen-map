@@ -1,92 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { indexLine } from '../src/position';
-import { departuresFrom, tripInfo, type Departure } from '../src/trip';
+import { tripInfo } from '../src/trip';
 import { setLang } from '../src/i18n';
-import { formatDistance, renderDelayControl, renderDepartures, renderFreshness, renderLineChips, renderNearby, renderSearchResults, renderSourceNote, renderStationOptions, renderTripCard, speedLabel , renderReportBox } from '../src/view';
+import { formatDistance, renderBoard, renderDelayControl, renderFleetInfo, renderFreshness, renderLegend, renderLineFilter, renderSearchResults, renderSourceNote, renderTripCard, speedLabel , renderReportBox } from '../src/view';
 import type { NetLine, Timetable } from '../src/types';
 import { fixtureLine, fixtureTrain } from './fixtures';
 
 const line = fixtureLine();
 const idx = indexLine(line);
 const train = fixtureTrain();
-
-describe('renderLineChips', () => {
-  const lines = [line, { ...line, id: 'M', name: 'もの新幹線', color: '#00ff00' }];
-  it('renders a chip per line with its colour and strips the 新幹線 suffix', () => {
-    const html = renderLineChips(lines, null);
-    expect(html.match(/<button/g)).toHaveLength(2);
-    expect(html).toContain('--c:#ff0000');
-    expect(html).toContain('テスト</button>');
-    expect(html).not.toContain('新幹線</button>');
-  });
-  it('marks only the selected chip', () => {
-    const html = renderLineChips(lines, 'M');
-    expect(html.match(/class="chip on"/g)).toHaveLength(1);
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('aria-pressed="false"');
-  });
-  it('escapes dynamic values', () => {
-    const html = renderLineChips([{ ...line, id: '"><x>', name: '<b>', color: '"><y>' }], null);
-    expect(html).not.toContain('<x>');
-    expect(html).not.toContain('<y>');
-    expect(html).toContain('&lt;b&gt;');
-  });
-});
-
-describe('renderStationOptions', () => {
-  it('asks for a line first when none is selected', () => {
-    expect(renderStationOptions(undefined, null)).toContain('先に路線を選択');
-  });
-  it('lists every station and selects the chosen one', () => {
-    const html = renderStationOptions(line, 'B');
-    expect(html.match(/<option/g)).toHaveLength(4); // placeholder + 3 stations
-    expect(html).toContain('value="B" selected');
-    expect(html).not.toContain('<option value="" selected>');
-  });
-  it('selects the placeholder when nothing is chosen', () => {
-    expect(renderStationOptions(line, null)).toContain('<option value="" selected>');
-  });
-  it('escapes station names', () => {
-    const l = { ...line, stations: [{ ...line.stations[0]!, name: '<i>' }, line.stations[1]!] };
-    expect(renderStationOptions(l, null)).toContain('&lt;i&gt;');
-  });
-});
-
-describe('renderDepartures', () => {
-  const dep = (id: string, depSec: number, stops = train.stops): Departure => ({ train: { ...train, id, stops }, dep: depSec, dest: 'C' });
-
-  it('shows a friendly message when empty', () => {
-    expect(renderDepartures([], 0, null)).toContain('列車はありません');
-  });
-  it('shows a countdown for upcoming trains', () => {
-    const html = renderDepartures([dep('t1', 1300)], 1000, null);
-    expect(html).toContain('tag soon');
-    expect(html).toContain('あと5分');
-    expect(html).toContain('C行き');
-  });
-  it('shows running trains as in service and finished ones as ended', () => {
-    expect(renderDepartures([dep('t1', 900)], 1000, null)).toContain('tag live');
-    expect(renderDepartures([dep('t1', 900)], 9999, null)).toContain('tag done');
-  });
-  it('treats a train with no stops as running rather than crashing', () => {
-    expect(renderDepartures([dep('t1', 900, [])], 1000, null)).toContain('tag live');
-  });
-  it('marks the selected train and carries its id and line colour', () => {
-    const html = renderDepartures([dep('t1', 1300), dep('t2', 1400)], 1000, 't2', '#123456');
-    expect(html.match(/class="dep on"/g)).toHaveLength(1);
-    expect(html).toContain('data-train="t2"');
-    expect(html).toContain('--c:#123456');
-  });
-  it('uses the default colour and escapes ids', () => {
-    const html = renderDepartures([dep('"><x>', 1300)], 1000, null);
-    expect(html).not.toContain('<x>');
-    expect(html).toContain('--c:#888');
-  });
-  it('works with real timetable data', () => {
-    const tt: Timetable = { source: 's', updatedAt: '', illustrative: false, trains: [train] };
-    expect(renderDepartures(departuresFrom(tt, 'L', 'A'), 500, null)).toContain('0:16'); // 1000 s after midnight
-  });
-});
 
 describe('renderTripCard: where the train is', () => {
   const run = (l: NetLine) => renderTripCard(tripInfo(train, indexLine(l), 1250)!, l, train.name);
@@ -320,27 +242,6 @@ describe('delay, search, nearby and freshness views', () => {
     });
   });
 
-  describe('renderNearby', () => {
-    const dep = { train: fixtureTrain(), dep: 1000, dest: 'C' };
-    it('names the station and how far away it is, then lists the departures', () => {
-      const h = renderNearby('A', 850, [dep], 500, L);
-      expect(h).toContain('A駅（約850 m）の次の列車');
-      expect(h).toContain('data-train');
-    });
-    it('says when there are no more trains', () => {
-      expect(renderNearby('A', 2500, [], 0, L)).toContain('次の列車はありません');
-      expect(renderNearby('A', 2500, [], 0, L)).toContain('2.5 km');
-    });
-    it('works without a line', () => {
-      expect(renderNearby('A', 10, [dep], 0)).toContain('A駅');
-    });
-    it('writes station names in the current language', () => {
-      setLang('en');
-      expect(renderNearby('A', 100, [], 0, L)).toContain('Next trains at Alpha (about 100 m)');
-      setLang('ja');
-    });
-  });
-
   describe('renderFreshness', () => {
     it('warns about an old timetable', () => {
       const h = renderFreshness({ state: 'old', date: '2026-11-18', days: 7 });
@@ -396,13 +297,6 @@ describe('near me labels', () => {
     expect(nearStationLabel('Nagoya', 5200, null)).toBe('Nagoya · 5.2 km');
     setLang('ja');
     expect(nearStationLabel('名古屋', 850, 11)).toContain('徒歩約11分');
-  });
-  it('the heading has a button to hide the location again', () => {
-    setLang('en');
-    const html = renderNearby('A', 100, [], 0);
-    expect(html).toContain('data-near="clear"');
-    expect(html).toContain('Hide my location');
-    setLang('ja');
   });
 });
 
@@ -569,5 +463,84 @@ describe('a long run is folded to the stops that matter', () => {
     const info = tripInfo(t, ix, 3000)!;
     expect(renderTripCard(info, l, 'x')).toContain('data-stops="all"');
     expect(renderTripCard(info, l, 'x', 0, true)).toContain('data-stops="fewer"');
+  });
+});
+
+describe('renderLineFilter', () => {
+  const M: NetLine = { ...fixtureLine(), id: 'M', nameEn: 'Em', color: '#00ff00' };
+  it('offers "all" first, then each line with its colour; the chosen one is pressed', () => {
+    const html = renderLineFilter([line, M], null);
+    expect(html.indexOf('data-line=""')).toBeLessThan(html.indexOf('data-line="L"'));
+    expect(html).toContain('すべて');
+    expect(html).toMatch(/data-line="" aria-pressed="true"/);
+    expect(html).toContain('style="--c:#00ff00"');
+    const on = renderLineFilter([line, M], 'M');
+    expect(on).toMatch(/data-line="M" style="--c:#00ff00" aria-pressed="true"/);
+    expect(on).toMatch(/data-line="" aria-pressed="false"/);
+  });
+  it('escapes what comes from the data', () => {
+    const html = renderLineFilter([{ ...line, id: '"><x>', color: '"><y>' }], null);
+    expect(html).not.toContain('"><x>');
+    expect(html).not.toContain('"><y>');
+  });
+});
+
+describe('renderFleetInfo', () => {
+  const snap = { trains: [], moving: 12, halted: 1, unknown: 0 };
+  it('says which lines are shown and how many trains run', () => {
+    expect(renderFleetInfo(snap)).toBe('全国 ・ 走行中 12 ・ 停止 1');
+    setLang('en');
+    expect(renderFleetInfo(snap, line)).toBe('Test · Running 12 · Halted 1');
+    setLang('ja');
+  });
+});
+
+describe('renderBoard', () => {
+  const M: NetLine = { ...fixtureLine(), id: 'M', nameEn: 'Em', color: '#00ff00' };
+  const row = (id: string, dep: number) => ({ train: fixtureTrain({ id, kind: 'nozomi', no: '1' }), dep, dest: 'C', line });
+  it('names the station and its lines, then lists the next trains with how long until they leave', () => {
+    const html = renderBoard('A', [line, M], [row('t1', 1300), row('t2', 1000)], 1000);
+    expect(html).toContain('A駅を出る列車');
+    expect(html.match(/class="line-tag"/g)).toHaveLength(2);
+    expect(html).toContain('data-train="t1"');
+    expect(html).toContain('0:21'); // 1300 s after midnight
+    expect(html).toContain('あと5分');
+    expect(html).toContain('まもなく'); // leaves now
+    expect(html).not.toContain('data-more');
+  });
+  it('names the line on each row only where more than one line stops', () => {
+    expect(renderBoard('A', [line, M], [row('t1', 1300)], 1000)).toContain('<small>');
+    expect(renderBoard('A', [line], [row('t1', 1300)], 1000)).not.toContain('<small>');
+  });
+  it('offers more when there are more, and says when nothing leaves any more', () => {
+    expect(renderBoard('A', [line], [row('t1', 1300)], 1000, { more: true })).toContain('data-more="board"');
+    expect(renderBoard('A', [line], [], 1000)).toContain('本日この駅を出る列車はもうありません');
+  });
+  it('after "near me" says how far the station is, with the walk when it is close', () => {
+    setLang('en');
+    expect(renderBoard('A', [line], [], 0, { distM: 850, walkMin: 11 })).toContain('About 850 m from you · ~11 min walk');
+    expect(renderBoard('A', [line], [], 0, { distM: 5200, walkMin: null })).toMatch(/About 5\.2 km from you<\/p>/);
+    expect(renderBoard('A', [line], [], 0)).not.toContain('board-near');
+    setLang('ja');
+  });
+  it('writes the station in the current language, and works for a station no line knows', () => {
+    setLang('en');
+    expect(renderBoard('A', [{ ...line, stations: [{ ...line.stations[0]!, nameEn: 'Alpha' }] }], [], 0)).toContain('Trains leaving Alpha');
+    setLang('ja');
+    expect(renderBoard('Z', [], [], 0)).toContain('Z駅を出る列車');
+  });
+  it('escapes what comes from the data', () => {
+    const html = renderBoard('<s>', [{ ...line, color: '"><y>' }], [{ ...row('"><x>', 1300), line: { ...line, color: '"><z>' } }], 1000);
+    for (const bad of ['<s>', '"><x>', '"><y>', '"><z>']) expect(html).not.toContain(bad);
+  });
+});
+
+describe('renderLegend', () => {
+  it('has a sample for each kind of line, in the current language', () => {
+    expect(renderLegend()).toContain('key-tunnel');
+    expect(renderLegend()).toContain('トンネル');
+    setLang('zh');
+    expect(renderLegend()).toContain('隧道');
+    setLang('ja');
   });
 });

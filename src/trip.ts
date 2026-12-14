@@ -5,31 +5,6 @@ import { normaliseNow, positionOf, type LineIndex } from './position';
 import { placeFeatures } from './structure';
 import type { NetStation, Timetable, Train, TrainPosition } from './types';
 
-export interface Departure {
-  train: Train;
-  dep: number; // seconds since JST midnight at the chosen station
-  dest: string; // terminus name
-}
-
-/** All departures from `station` on `lineId`, in time order (trains that terminate there are excluded). */
-export function departuresFrom(tt: Timetable, lineId: string, station: string): Departure[] {
-  const out: Departure[] = [];
-  for (const train of tt.trains) {
-    if (!onLine(train, lineId)) continue;
-    const i = train.stops.findIndex((s) => s.station === station);
-    if (i < 0 || i === train.stops.length - 1) continue;
-    out.push({ train, dep: train.stops[i]!.dep, dest: train.stops[train.stops.length - 1]!.station });
-  }
-  return out.sort((x, y) => x.dep - y.dep || x.train.id.localeCompare(y.train.id));
-}
-
-/** Index of the first departure at or after `nowSec`, or the last index if all have gone. -1 if empty. */
-export function nextDepartureIndex(deps: Departure[], nowSec: number): number {
-  if (deps.length === 0) return -1;
-  const i = deps.findIndex((d) => d.dep >= nowSec);
-  return i < 0 ? deps.length - 1 : i;
-}
-
 export type Phase = 'waiting' | 'running' | 'stopped' | 'arrived' | 'suspended';
 
 export interface StopView {

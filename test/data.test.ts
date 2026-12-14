@@ -85,7 +85,7 @@ describe('tunnels and viaducts', () => {
     const net = parseNetwork(withLine({ tunnels: good, viaducts: [[0, 5]] }));
     expect(net.lines[0]!.tunnels).toEqual(good);
     expect(net.lines[0]!.viaducts).toEqual([[0, 5]]);
-    const route = { id: 'a+b', path: [[0, 0], [1, 1]], stations: [{ name: 'x' }, { name: 'y' }], tunnels: good };
+    const route = { id: 'a+b', name: 'A+B', nameEn: 'A+B', color: '#123', livery: { upper: '#fff', lower: '#fff', stripe: '#00f' }, path: [[0, 0], [1, 1]], stations: [{ name: 'x' }, { name: 'y' }], tunnels: good };
     expect(parseTimetable({ ...clone(goodTT), routes: [route] }).routes![0]!.tunnels).toEqual(good);
   });
   it('are optional: a file without them is fine', () => {
@@ -100,7 +100,7 @@ describe('tunnels and viaducts', () => {
 });
 
 describe('parseTimetable routes', () => {
-  const route = { id: 'a+b', path: [[0, 0], [1, 1]], stations: [{ name: 'x' }, { name: 'y' }] };
+  const route = { id: 'a+b', name: 'A+B', nameEn: 'A+B', color: '#123456', livery: { upper: '#fff', lower: '#fff', stripe: '#00f' }, path: [[0, 0], [1, 1]], stations: [{ name: 'x' }, { name: 'y' }] };
   const withRoutes = (routes: unknown) => ({ ...clone(goodTT), routes });
   it('accepts through routes and works without them', () => {
     expect(parseTimetable(withRoutes([route])).routes).toHaveLength(1);
@@ -110,6 +110,11 @@ describe('parseTimetable routes', () => {
     expect(() => parseTimetable(withRoutes('nope'))).toThrow(/routes must be an array/);
     for (const bad of [{ ...route, id: 3 }, { ...route, path: [[0, 0]] }, { ...route, path: [[0, 'x'], [1, 1]] }, { ...route, stations: [{ name: 'x' }] }, null]) {
       expect(() => parseTimetable(withRoutes([bad]))).toThrow(/invalid route/);
+    }
+  });
+  it('rejects a route that cannot be drawn or named (no colour, paint scheme or names)', () => {
+    for (const bad of [{ ...route, color: undefined }, { ...route, livery: undefined }, { ...route, livery: { upper: '#fff', lower: 1, stripe: '#00f' } }, { ...route, name: 7 }, { ...route, nameEn: undefined }]) {
+      expect(() => parseTimetable(withRoutes([bad]))).toThrow(/needs a color, a livery and its names/);
     }
   });
 });
@@ -139,9 +144,18 @@ describe('parseTimetable', () => {
     ['stop bad station', mut((t) => (t.trains[0].stops[0].station = 1)), 'invalid stop'],
     ['stop bad arr', mut((t) => (t.trains[0].stops[0].arr = '0')), 'invalid stop'],
     ['stop bad dep', mut((t) => (t.trains[0].stops[0].dep = null)), 'invalid stop'],
+    ['a number that is not text', mut((t) => (t.trains[0].no = 101)), 'kind, no and days must be text'],
+    ['a service type that is not text', mut((t) => (t.trains[0].kind = 3)), 'kind, no and days must be text'],
+    ['days that are not text', mut((t) => (t.trains[0].days = ['毎日'])), 'kind, no and days must be text'],
+    ['a bad way', mut((t) => (t.trains[0].way = 'left')), 'invalid way'],
+    ['lines that are not names', mut((t) => (t.trains[0].lines = ['a', 2])), 'invalid lines'],
   ];
   it.each(bad)('rejects: %s', (_n, input, msg) => {
     expect(() => parseTimetable(input)).toThrow(msg);
+  });
+  it('accepts the optional text fields as text', () => {
+    const t = mut((x) => Object.assign(x.trains[0], { kind: 'nozomi', no: '101', days: '毎日', way: 'down', lines: ['a', 'b'] }));
+    expect(parseTimetable(t).trains[0]!.no).toBe('101');
   });
   it('accepts both directions', () => {
     const t = clone(goodTT);
@@ -171,6 +185,8 @@ describe('parseStatus', () => {
     ['at not a string', { ...goodStatus, lines: [{ line: 'L', kind: 'delay', at: 5 }] }, 'invalid at'],
     ['at not a date', { ...goodStatus, lines: [{ line: 'L', kind: 'delay', at: 'earlier' }] }, 'invalid at'],
     ['since not a date', { ...goodStatus, lines: [{ line: 'L', kind: 'suspended', since: 'yesterday-ish' }] }, 'invalid since'],
+    ['a cause that is not text', { ...goodStatus, lines: [{ line: 'L', kind: 'delay', cause: 42 }] }, 'invalid cause'],
+    ['a detail that is not text', { ...goodStatus, lines: [{ line: 'L', kind: 'delay', detail: { x: 1 } }] }, 'invalid detail'],
   ];
   it.each(bad)('rejects: %s', (_n, input, msg) => {
     expect(() => parseStatus(input)).toThrow(msg);

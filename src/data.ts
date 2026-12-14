@@ -11,6 +11,9 @@ export async function loadJson(url: string, fetchFn: FetchLike = fetch as FetchL
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 const isPoint = (p: unknown) => Array.isArray(p) && p.length === 2 && typeof p[0] === 'number' && typeof p[1] === 'number';
+/** Absent, or a string: optional text fields that the page uses as text (a number there would break searching and drawing). */
+const optText = (v: unknown) => v === undefined || typeof v === 'string';
+const isLivery = (v: unknown) => isObj(v) && typeof v.upper === 'string' && typeof v.lower === 'string' && typeof v.stripe === 'string';
 
 /**
  * Tunnel and viaduct ranges only decorate the drawing: a malformed one is dropped, not a reason to refuse the whole file.
@@ -70,6 +73,9 @@ export function parseTimetable(raw: unknown): Timetable {
       throw new Error('timetable: invalid train');
     }
     if (t.dir !== 'down' && t.dir !== 'up') throw new Error(`timetable: invalid direction in ${t.id}`);
+    if (!optText(t.kind) || !optText(t.no) || !optText(t.days)) throw new Error(`timetable: kind, no and days must be text in ${t.id}`);
+    if (t.way !== undefined && t.way !== 'down' && t.way !== 'up') throw new Error(`timetable: invalid way in ${t.id}`);
+    if (t.lines !== undefined && !(Array.isArray(t.lines) && t.lines.every((l) => typeof l === 'string'))) throw new Error(`timetable: invalid lines in ${t.id}`);
     if (!Array.isArray(t.stops)) throw new Error(`timetable: stops must be an array in ${t.id}`);
     for (const s of t.stops) {
       if (!isObj(s) || typeof s.station !== 'string' || typeof s.arr !== 'number' || typeof s.dep !== 'number') {
@@ -83,6 +89,8 @@ export function parseTimetable(raw: unknown): Timetable {
       if (!isObj(r) || typeof r.id !== 'string' || !Array.isArray(r.path) || r.path.length < 2 || !r.path.every(isPoint) || !Array.isArray(r.stations) || r.stations.length < 2) {
         throw new Error('timetable: invalid route');
       }
+      // A route is drawn and named like a line: it needs a colour, a paint scheme and its names.
+      if (typeof r.color !== 'string' || !isLivery(r.livery) || typeof r.name !== 'string' || typeof r.nameEn !== 'string') throw new Error(`timetable: route ${r.id} needs a color, a livery and its names`);
       tidyRanges(r);
     }
   }
@@ -105,8 +113,8 @@ export function parseStatus(raw: unknown): StatusFile {
     if (l.at !== undefined && (typeof l.at !== 'string' || Number.isNaN(Date.parse(l.at)))) {
       throw new Error('status: invalid at');
     }
-    for (const k of ['from', 'to'] as const) {
-      if (l[k] !== undefined && typeof l[k] !== 'string') throw new Error(`status: invalid ${k}`);
+    for (const k of ['from', 'to', 'cause', 'detail'] as const) {
+      if (!optText(l[k])) throw new Error(`status: invalid ${k}`);
     }
   }
   return raw as unknown as StatusFile;

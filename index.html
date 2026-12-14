@@ -14,38 +14,46 @@
     <header id="top">
       <div class="brand"><span class="logo"></span><span class="brand-name">Shinkansen</span><b>3D</b></div>
       <div class="top-actions">
-        <button id="fleet-btn" class="fleet-btn" aria-pressed="false" type="button">全列車を表示</button>
         <button id="style-btn" class="style-btn" type="button"></button>
         <div id="lang" class="lang" role="group" aria-label="Language"></div>
       </div>
-      <div class="clock"><span id="clock-label">JST</span><b id="clock">--:--:--</b></div>
+      <button id="clock-btn" class="clock" type="button" aria-expanded="false" aria-controls="timebar" aria-label="時刻を変える（リプレイ）" data-i18n-attr="aria-label:time.open;title:time.open"><span id="clock-label">JST</span><b id="clock">--:--:--</b><span id="clock-mode" class="clock-mode" hidden></span></button>
+      <section id="timebar" class="timebar" aria-label="Time" hidden>
+        <div class="tb-row">
+          <button id="tb-live" class="live-btn on" type="button" aria-pressed="true"><i></i><span data-i18n="time.live">ライブ</span></button>
+          <output id="tb-time" class="tb-time">--:--</output>
+        </div>
+        <input id="tb-slider" class="tb-slider" type="range" min="0" max="86340" step="60" value="0" aria-label="時刻" data-i18n-attr="aria-label:time.label" />
+        <div id="tb-speeds" class="tb-speeds" role="group" aria-label="速度" data-i18n-attr="aria-label:time.speed"></div>
+      </section>
     </header>
 
     <aside id="panel">
       <button id="sheet-handle" class="sheet-handle" type="button" aria-expanded="true" aria-controls="panel-body" aria-label="Toggle panel" data-i18n-attr="aria-label:sheet.toggle"><i></i></button>
       <div id="panel-body">
-        <div id="fleet-info" class="fleet-info" hidden></div>
         <div id="fresh"></div>
 
-        <section id="finder">
+        <section id="home">
           <div class="searchrow">
             <input id="search" class="search" type="search" autocomplete="off" spellcheck="false" placeholder="列車名・番号・駅名で検索" aria-label="列車を検索" data-i18n-attr="placeholder:search.placeholder;aria-label:search.label" />
             <button id="near-btn" class="icon-btn" type="button" aria-label="現在地の近くの駅" title="現在地の近くの駅" data-i18n-attr="aria-label:near.button;title:near.button">⌖</button>
           </div>
-          <div id="search-results" class="deps results" hidden></div>
-          <div id="near-results" class="results" hidden></div>
+          <div id="near-msg" class="empty" role="status" hidden></div>
+          <div id="search-results" class="deps" hidden></div>
+          <div id="home-main">
+            <p id="fleet-info" class="fleet-info"></p>
+            <div id="filter" class="chips" role="group" aria-label="路線で絞り込む" data-i18n-attr="aria-label:filter.label"></div>
+            <p id="home-hint" class="idle-hint" data-i18n="home.hint">地図上の列車や駅をタップするか、上で検索してください</p>
+          </div>
         </section>
 
-        <section id="picker">
-          <h2><em data-i18n="h.line">路線</em></h2>
-          <div id="chips" class="chips"></div>
-          <p id="idle-hint" class="idle-hint" data-i18n="deps.idle">路線を選ぶか、上で列車・駅を検索してください</p>
-          <div id="station-row" class="station-row" hidden><select id="station" aria-label="出発駅"></select></div>
-          <div id="deps" class="deps" hidden></div>
+        <section id="board" hidden>
+          <button id="board-back" type="button" class="ghost back" data-i18n="nav.back">‹ 戻る</button>
+          <div id="board-body"></div>
         </section>
 
         <section id="trip" hidden>
-          <button id="back" class="ghost" data-i18n="trip.back">‹ 列車を選び直す</button>
+          <button id="back" type="button" class="ghost back" data-i18n="nav.back">‹ 戻る</button>
           <div id="trip-card"></div>
           <div id="delay-box"></div>
           <div id="report-box"></div>
@@ -53,16 +61,7 @@
           <label class="follow"><input id="follow" type="checkbox" checked /> <span data-i18n="trip.follow">現在地を追従</span></label>
         </section>
 
-        <section id="timebar" class="timebar" aria-label="Time">
-          <div class="tb-row">
-            <button id="tb-live" class="live-btn on" type="button" aria-pressed="true"><i></i><span data-i18n="time.live">ライブ</span></button>
-            <output id="tb-time" class="tb-time" role="button" tabindex="-1" aria-expanded="false">--:--</output>
-          </div>
-          <input id="tb-slider" class="tb-slider" type="range" min="0" max="86340" step="60" value="0" aria-label="時刻" data-i18n-attr="aria-label:time.label" />
-          <div id="tb-speeds" class="tb-speeds" role="group" aria-label="速度" data-i18n-attr="aria-label:time.speed"></div>
-        </section>
-
-        <p id="legend" class="legend" data-i18n="legend.structures">破線＝トンネル区間</p>
+        <p id="legend" class="legend"></p>
         <footer id="notes"></footer>
       </div>
     </aside>

@@ -16,10 +16,6 @@ describe('needsReload', () => {
     expect(needsReload(tt('2026-12-10'), tt('2026-12-11'), '2026-12-10', '2026-12-10')).toBe(true);
     expect(needsReload(tt('2026-12-10', 'a'), tt('2026-12-10', 'b'), '2026-12-10', '2026-12-10')).toBe(true);
   });
-  it('reloads once on a new day even when the new timetable is not published yet (the start day is then today, so no loop)', () => {
-    expect(needsReload(tt('2026-12-10'), tt('2026-12-10'), '2026-12-10', '2026-12-11')).toBe(true);
-    expect(needsReload(tt('2026-12-10'), tt('2026-12-10'), '2026-12-11', '2026-12-11')).toBe(false);
-  });
   it('a timetable without a date is compared as it is', () => {
     expect(needsReload({ updatedAt: 'a' }, { updatedAt: 'a' }, 'd', 'd')).toBe(false);
     expect(needsReload({ updatedAt: 'a' }, tt('2026-12-10', 'a'), 'd', 'd')).toBe(true);

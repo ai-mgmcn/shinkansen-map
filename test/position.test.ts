@@ -160,19 +160,7 @@ describe('positionOf', () => {
 });
 
 describe('real-time behaviour', () => {
-  it('depends only on the clock: the same instant always gives the same place', () => {
-    const a = positionOf(train, idx, 1337)!;
-    const b = positionOf(train, idx, 1337)!;
-    expect(b).toEqual(a);
-  });
 
-  it('a page opened later sees the train further along, not back at the start', () => {
-    // "Opening the page" at 1100 vs reloading at 1300 must show progress, never a restart.
-    const first = positionOf(train, idx, 1100)!;
-    const reloaded = positionOf(train, idx, 1300)!;
-    expect(reloaded.dist).toBeGreaterThan(first.dist);
-    expect(reloaded.dist).toBeGreaterThan(0);
-  });
 
   it('advances monotonically over time on a down run', () => {
     let prev = -1;

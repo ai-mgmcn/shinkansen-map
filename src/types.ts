@@ -29,6 +29,9 @@ export interface NetLine {
   stations: NetStation[];
   /** Set on a through route made of several lines (e.g. Tokaido + Sanyo): the ids of those lines. */
   members?: string[];
+  /** Set on a short spur that is run as part of another line (Echigo-Yuzawa - Gala-Yuzawa, part of the Joetsu line): the id of that
+   *  line. It is drawn and its trains are placed on it, but it is not a line of its own in the panel (no filter button, no second tag). */
+  branchOf?: string;
   /** Stretches (metres along `path`, from..to) that run in a tunnel / on a bridge or viaduct. Absent = unknown, drawn as ground. */
   tunnels?: [number, number][];
   viaducts?: [number, number][];

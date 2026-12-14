@@ -46,6 +46,15 @@ describe('parseNetwork', () => {
   it('accepts a valid network', () => {
     expect(parseNetwork(goodNet).lines).toHaveLength(1);
   });
+  it('accepts a spur of one of its lines', () => {
+    const spur = { ...goodNet.lines[0], id: 'S', branchOf: 'L' };
+    expect(parseNetwork({ ...goodNet, lines: [goodNet.lines[0], spur] }).lines[1]!.branchOf).toBe('L');
+  });
+  it('refuses a spur of a spur', () => {
+    const a = { ...goodNet.lines[0], id: 'A', branchOf: 'L' };
+    const b = { ...goodNet.lines[0], id: 'B', branchOf: 'A' };
+    expect(() => parseNetwork({ ...goodNet, lines: [goodNet.lines[0], a, b] })).toThrow('B is a branch of a line the file does not have');
+  });
   const bad: [string, unknown, string][] = [
     ['non-object', 5, 'not an object'],
     ['null', null, 'not an object'],
@@ -54,6 +63,9 @@ describe('parseNetwork', () => {
     ['no lines', { ...goodNet, lines: [] }, 'non-empty array'],
     ['lines not array', { ...goodNet, lines: {} }, 'non-empty array'],
     ['line not object', { ...goodNet, lines: [1] }, 'invalid line'],
+    ['branch of a line the file lacks', withLine({ branchOf: 'nope' }), 'branch of a line the file does not have'],
+    ['branch of itself', withLine({ branchOf: 'L' }), 'branch of a line the file does not have'],
+    ['branch that is not text', withLine({ branchOf: 7 }), 'branch of a line the file does not have'],
     ['line missing id', withLine({ id: 1 }), 'invalid line'],
     ['line missing name', withLine({ name: undefined }), 'invalid line'],
     ['line missing colour', withLine({ color: 3 }), 'invalid line'],

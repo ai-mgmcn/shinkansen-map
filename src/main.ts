@@ -19,7 +19,7 @@ import type { Network, StatusFile } from './types';
 import { followPlan } from './follow';
 import { motionMs } from './motion';
 import { nearGuide, nearestStations, searchStations, searchTrains, walkMinutes } from './search';
-import { findStation, linesAtStation, stationBoard, stationPoints } from './board';
+import { findStation, linesAtStation, mainLines, stationBoard, stationPoints } from './board';
 import { focusSelector } from './focus';
 import { MODEL_ZOOM, buildTrainModel, crossScale, isModelVisible, signOf } from './train';
 import { indexLine, segmentAt, type LineIndex } from './position';
@@ -180,7 +180,7 @@ function initLayers() {
     type: 'geojson',
     data: {
       type: 'FeatureCollection',
-      features: network.lines.flatMap((l) => placeFeatures(l, { id: l.id, color: l.color })), // a tunnel is a stretch of its own: it is drawn dashed
+      features: network.lines.flatMap((l) => placeFeatures(l, { id: l.branchOf ?? l.id, color: l.color })), // a tunnel is a stretch of its own: it is drawn dashed; a spur goes with its main line
     },
   });
   map.addSource('stations', { type: 'geojson', data: stationPoints(network.lines) });
@@ -279,7 +279,7 @@ function showView(v: View) {
 
 let lastFilterHtml = '';
 function renderHome() {
-  const html = renderLineFilter(network.lines, state.lineId);
+  const html = renderLineFilter(mainLines(network.lines), state.lineId);
   if (html !== lastFilterHtml) swapHtml($('filter'), (lastFilterHtml = html));
   const searching = $<HTMLInputElement>('search').value.trim() !== '';
   $('home-main').hidden = searching;

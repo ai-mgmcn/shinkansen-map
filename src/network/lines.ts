@@ -11,7 +11,9 @@ export interface LineDef {
   nameZh: string;
   color: string;
   livery: Livery; // approximate paint scheme for the 3D train; verify against official sources
-  relationId: number; // OSM route=railway relation
+  relationId?: number; // OSM route=railway relation
+  wayIds?: number[]; // or, for a spur OSM has no relation for, its track ways in order (one track)
+  branchOf?: string; // a spur run as part of that line (see NetLine.branchOf)
   stations: string[]; // in order from the "up" terminus to the "down" terminus
   avgKmh: number; // illustrative cruising speed between stops
   headwayMin: number; // illustrative gap between departures, per direction
@@ -61,6 +63,13 @@ export const LINES: LineDef[] = [
     livery: { upper: '#F2F4F8', lower: '#F2F4F8', stripe: '#4AA3DF' },
     stations: ['大宮', '熊谷', '本庄早稲田', '高崎', '上毛高原', '越後湯沢', '浦佐', '長岡', '燕三条', '新潟'],
     avgKmh: 200, headwayMin: 30, firstDep: 6 * 60, lastDep: 21 * 60,
+  },
+  {
+    // The winter spur to the ski resort: in the timetable only in the ski season. OSM has the track (usage=branch) but no relation.
+    id: 'joetsu-gala', name: '上越新幹線', nameEn: 'Joetsu', nameZh: '上越新干线', color: '#FACC15', wayIds: [401799150, 396229666, 396229668], branchOf: 'joetsu',
+    livery: { upper: '#F2F4F8', lower: '#F2F4F8', stripe: '#4AA3DF' },
+    stations: ['越後湯沢', 'ガーラ湯沢'],
+    avgKmh: 60, headwayMin: 120, firstDep: 8 * 60, lastDep: 17 * 60,
   },
   {
     id: 'hokuriku', name: '北陸新幹線', nameEn: 'Hokuriku', nameZh: '北陆新干线', color: '#A78BFA', relationId: 1926393,

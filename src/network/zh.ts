@@ -60,6 +60,7 @@ export const ZH_OVERRIDES: Record<string, string> = {
   いわて沼宮内: '岩手沼宫内',
   さくらんぼ東根: '樱桃东根',
   越前たけふ: '越前武生',
+  ガーラ湯沢: 'GALA汤泽', // the ski resort's own name, as Chinese guides write it
 };
 
 /** Map each character through the table (unknown characters are kept as they are). */

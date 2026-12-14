@@ -22,12 +22,16 @@ export interface LineSpec {
   color: string;
   livery: Livery;
   stations: string[];
+  branchOf?: string;
 }
 
 export interface BuildOptions {
   maxSnapM?: number; // a station further than this from the track is rejected
   simplifyM?: number; // path simplification tolerance
   maxDetour?: number; // a leg longer than this multiple of its straight-line length is treated as a gap
+  /** End exactly at the track vertex closest to the first and the last station, not at the first one reached near it. For a short
+   *  single-track spur, whose end station would otherwise be placed up to a couple of hundred metres short of it. */
+  exactEnds?: boolean;
 }
 
 export interface BuildResult {
@@ -87,7 +91,8 @@ export function buildLine(spec: LineSpec, rel: OsmRelation, nodes: OsmStationNod
   for (let i = 1; i < snapped.length; i++) {
     const a = snapped[i - 1]!;
     const b = snapped[i]!;
-    const found = shortestPathBetween(g, i === 1 ? a.near : [cur], b.near);
+    const last = i === snapped.length - 1;
+    const found = shortestPathBetween(g, i === 1 ? (opts.exactEnds ? [a.anchor] : a.near) : [cur], last && opts.exactEnds ? [b.anchor] : b.near);
     let seg: LngLat[] | null = found ? found.map((n) => g.coords[n]!) : null;
     let problem = found ? '' : 'no track path';
     if (seg) {
@@ -125,7 +130,7 @@ export function buildLine(spec: LineSpec, rel: OsmRelation, nodes: OsmStationNod
   });
 
   return {
-    line: { id: spec.id, name: spec.name, nameEn: spec.nameEn, ...(spec.nameZh ? { nameZh: spec.nameZh } : {}), color: spec.color, livery: spec.livery, path, length: cum[cum.length - 1]!, stations },
+    line: { id: spec.id, name: spec.name, nameEn: spec.nameEn, ...(spec.nameZh ? { nameZh: spec.nameZh } : {}), color: spec.color, livery: spec.livery, ...(spec.branchOf ? { branchOf: spec.branchOf } : {}), path, length: cum[cum.length - 1]!, stations },
     warnings,
   };
 }

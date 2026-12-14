@@ -15,6 +15,7 @@ Ideas and known gaps. 🟢 = good first issue. Nothing here is a promise.
 
 - Viaducts: OpenStreetMap does not tag every one, so some are missing (tunnels are reliable). Improving the tags in OSM fixes it for everyone.
 - Public holidays: a weekday holiday is read as a normal weekday.
+- New or seasonal stations in the timetable need the network updated by hand first (see CONTRIBUTING, "Track data"); a way to pick them up without a code change is being looked at.
 - Shared delay and suspension reports (see `docs/crowd-delays.md`): needs a small server that does not exist yet.
 
 ## Project

@@ -35,3 +35,11 @@ out tags center;`;
 const json = await overpass(q);
 await writeFile('data-raw/stations.json', JSON.stringify(json));
 console.log(`stations: ${json.elements.length} candidate nodes for ${names.size} names`);
+
+// Spurs with no OSM relation (`wayIds` in src/network/lines.ts): their track ways, with their tags (tunnel, bridge) and geometry.
+const wayIds = [...src.matchAll(/wayIds:\s*\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/\d+/g)].map((x) => x[0]));
+if (wayIds.length > 0) {
+  const ways = await overpass(`[out:json][timeout:60];\nway(id:${wayIds.join(',')});\nout tags geom;`);
+  await writeFile('data-raw/ways.json', JSON.stringify(ways));
+  console.log(`ways: ${ways.elements.length} of ${wayIds.length} spur ways`);
+}

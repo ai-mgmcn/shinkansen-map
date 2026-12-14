@@ -58,6 +58,11 @@ npx tsx scripts/build-network.ts    # -> public/data/network.json; it warns abou
 Those scripts query the public Overpass API: run them rarely, once per change, and be polite. If track is wrong, fixing it in
 OpenStreetMap helps everybody and is usually the best fix.
 
+Each line in `src/network/lines.ts` comes from one OSM relation (`relationId`). A short spur that OSM has no relation for (the winter
+Echigo-Yuzawa - Gala-Yuzawa spur) lists its track ways instead (`wayIds`) and names the line it belongs to (`branchOf`): it looks and
+counts as that line in the panel, and trains run on through it. A station that appears in the timetable but not in the network stops
+the timetable from being published, so a new station or spur has to be added here first.
+
 ## Pull requests
 
 - One topic per PR; explain the *why*.

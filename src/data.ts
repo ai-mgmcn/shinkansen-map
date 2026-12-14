@@ -52,6 +52,11 @@ export function parseNetwork(raw: unknown): Network {
     }
     tidyRanges(l);
   }
+  // A spur belongs to another line of the file (one that is not a spur itself).
+  const mains = new Set(raw.lines.filter((l) => isObj(l) && l.branchOf === undefined).map((l) => (l as { id: string }).id));
+  for (const l of raw.lines as { id: string; branchOf?: unknown }[]) {
+    if (l.branchOf !== undefined && (typeof l.branchOf !== 'string' || !mains.has(l.branchOf))) throw new Error(`network: ${l.id} is a branch of a line the file does not have`);
+  }
   return raw as unknown as Network;
 }
 

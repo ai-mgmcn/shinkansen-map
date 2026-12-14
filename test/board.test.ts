@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findStation, lineAtStation, linesAtStation, stationBoard, stationPoints } from '../src/board';
+import { findStation, lineAtStation, linesAtStation, mainLines, stationBoard, stationPoints } from '../src/board';
 import type { NetLine, Train } from '../src/types';
 import { fixtureLine, fixtureTrain } from './fixtures';
 
@@ -53,6 +53,22 @@ describe('lineAtStation', () => {
     // it ends there, or the station is not one of its stops: the first line that has it
     expect(lineAtStation({ line: 'L+M', lines: ['M', 'L'], stops: stops('A', 'C') }, 'C', lines)?.id).toBe('M');
     expect(lineAtStation({ line: 'L+M', lines: ['L', 'M'], stops: stops('D', 'A') }, 'C', lines)?.id).toBe('L');
+  });
+});
+
+describe('a spur (branchOf)', () => {
+  // S: D - E, a spur of M from D
+  const S: NetLine = { ...fixtureLine(), id: 'S', branchOf: 'M', stations: [{ name: 'D', lng: 140.5, lat: 35, dist: 0 }, { name: 'E', lng: 140.5, lat: 35.01, dist: 1200 }] };
+  const all = [L, M, S];
+  it('is not a line of its own at a station its main line serves, but is where only it goes', () => {
+    expect(linesAtStation(all, 'D').map((l) => l.id)).toEqual(['M']);
+    expect(linesAtStation(all, 'E').map((l) => l.id)).toEqual(['S']);
+  });
+  it('is not offered on its own (the panel offers the main lines)', () => {
+    expect(mainLines(all).map((l) => l.id)).toEqual(['L', 'M']);
+  });
+  it('a train running on to the spur is on it where it leaves its main line', () => {
+    expect(lineAtStation({ line: 'M+S', lines: ['M', 'S'], stops: [{ station: 'C', arr: 0, dep: 0 }, { station: 'D', arr: 60, dep: 90 }, { station: 'E', arr: 200, dep: 200 }] }, 'D', all)?.id).toBe('S');
   });
 });
 

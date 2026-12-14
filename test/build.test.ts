@@ -58,6 +58,21 @@ describe('buildLine', () => {
     expect(line.stations[2]!.dist).toBeCloseTo(line.length, 3);
   });
 
+  it('with exactEnds, ends at the track point closest to each end station, not the first one reached near it', () => {
+    // a single track with a vertex every ~110 m, going on past the end station
+    const one = rel(Array.from({ length: 101 }, (_, i) => [Math.round(i * 0.001 * 1000) / 1000, 0] as LngLat));
+    const st = [node('A', 0.02, 0.0005), node('B', 0.06, 0.0005)];
+    const loose = buildLine(spec(['A', 'B']), one, st, { simplifyM: 0 }).line;
+    const exact = buildLine(spec(['A', 'B']), one, st, { simplifyM: 0, exactEnds: true }).line;
+    expect(exact.stations.map((s) => s.lng)).toEqual([0.02, 0.06]);
+    expect(loose.stations[1]!.lng).toBeLessThan(0.06); // the first vertex within reach of B, short of it
+    expect(exact.length).toBeGreaterThan(loose.length);
+  });
+  it('a spur keeps the line it belongs to', () => {
+    expect(buildLine({ ...spec(['S1', 'S2']), branchOf: 'main' }, relation, stations).line.branchOf).toBe('main');
+    expect(buildLine(spec(['S1', 'S2']), relation, stations).line).not.toHaveProperty('branchOf');
+  });
+
   it('carries over the line metadata and snaps stations onto the track', () => {
     const { line } = buildLine(spec(['S1', 'S2']), relation, stations);
     expect(line).toMatchObject({ id: 't', name: 'テスト新幹線', nameEn: 'Test', color: '#fff', livery: { stripe: '#333333' } });

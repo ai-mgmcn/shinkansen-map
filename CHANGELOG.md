@@ -13,6 +13,7 @@
 - A page left open picks up a new day, a newly published timetable and changed status by itself.
 - Search by name in any language, number or end station; "near me" opens the board of the closest station (the location stays in the browser).
 - Japanese, English and Chinese UI; phone layout with a bottom sheet; installable, works offline with the last data; keyboard and screen reader friendly (focus stays on a control when the panel is redrawn).
+- The winter spur Echigo-Yuzawa - Gala-Yuzawa (Joetsu line): its trains are shown, through from Tokyo.
 - Footer notice: the data on the page is not for commercial use; the project is for study and personal hobby use only.
 - Shared delay / suspension reports are planned but **not available yet**.
 - Unit tests (100% of the lines that are measured) and browser tests; GitHub Actions CI runs the types, the unit tests with the coverage gate, the build and then the browser tests.

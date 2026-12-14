@@ -35,8 +35,14 @@ export function stationBoard(tt: Pick<Timetable, 'trains'>, lines: NetLine[], st
   return out;
 }
 
-/** The lines that stop at a station, in network order. */
-export const linesAtStation = (lines: NetLine[], station: string): NetLine[] => lines.filter((l) => l.stations.some((s) => s.name === station));
+/** The lines that stop at a station, in network order. A spur counts as its main line: it is listed only where that line is not. */
+export function linesAtStation(lines: NetLine[], station: string): NetLine[] {
+  const here = lines.filter((l) => l.stations.some((s) => s.name === station));
+  return here.filter((l) => !l.branchOf || !here.some((m) => m.id === l.branchOf));
+}
+
+/** The lines the panel offers on their own (a spur is part of its main line). */
+export const mainLines = (lines: NetLine[]): NetLine[] => lines.filter((l) => !l.branchOf);
 
 /** Where a station is (the first line that has it), or undefined. */
 export function findStation(lines: NetLine[], station: string): { line: NetLine; station: NetStation } | undefined {

@@ -1572,22 +1572,22 @@ describe('no leaks when things are opened and closed again and again', () => {
       await page.fill('#search', '');
     };
     // The first rounds build caches and styles once; only growth that keeps going after that is a leak.
-    for (let i = 0; i < 8; i++) await cycle();
+    for (let i = 0; i < 6; i++) await cycle();
     const base = await counters();
-    for (let i = 0; i < 15; i++) await cycle();
+    for (let i = 0; i < 12; i++) await cycle();
     const mid = await counters();
-    for (let i = 0; i < 15; i++) await cycle();
+    for (let i = 0; i < 12; i++) await cycle();
     const end = await counters();
     expect(await page.locator('.maplibregl-marker').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__app.tagCount())).toBe(0);
     expect(await page.evaluate(() => (window as any).__app.stationLngLats().length)).toBe(0);
     // Same number of rounds twice: a leak would add the same amount again each time.
-    expect(end.nodes - mid.nodes, `nodes ${base.nodes} -> ${mid.nodes} -> ${end.nodes}`).toBeLessThan(25);
-    expect(end.listeners - mid.listeners, `listeners ${base.listeners} -> ${mid.listeners} -> ${end.listeners}`).toBeLessThan(15);
-    expect(end.heap - mid.heap, `heap ${base.heap} -> ${mid.heap} -> ${end.heap}`).toBeLessThan(4 * 1024 * 1024);
+    expect(end.nodes - mid.nodes, `nodes ${base.nodes} -> ${mid.nodes} -> ${end.nodes}`).toBeLessThan(20);
+    expect(end.listeners - mid.listeners, `listeners ${base.listeners} -> ${mid.listeners} -> ${end.listeners}`).toBeLessThan(12);
+    expect(end.heap - mid.heap, `heap ${base.heap} -> ${mid.heap} -> ${end.heap}`).toBeLessThan(3.2 * 1024 * 1024);
     expect(errorsOf(page)).toEqual([]);
     await page.close();
-  }, 240_000); // 38 rounds of real clicks: slower than the default limit
+  }, 400_000); // 30 rounds of real clicks (each opens a train, a board, the filter, the clock): CI runs it about 2.6 times slower than a laptop
 });
 
 describe('base map look', () => {

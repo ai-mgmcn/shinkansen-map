@@ -62,11 +62,11 @@ afterAll(async () => {
 
 type StatusBody = { source: string; updatedAt: string; lines: Record<string, unknown>[] };
 
-interface OpenOptions { viewport?: { width: number; height: number }; timetable?: string; pre?: string; delays?: unknown; reportStatus?: number }
+interface OpenOptions { reducedMotion?: boolean; viewport?: { width: number; height: number }; timetable?: string; pre?: string; delays?: unknown; reportStatus?: number }
 type Reports = { body: any; device: string | undefined }[];
 
 async function open(path = '', at: Date | null = NOW, status?: StatusBody, locale = 'ja-JP', opts: OpenOptions = {}): Promise<Page> {
-  const page = await browser.newPage({ viewport: opts.viewport ?? { width: 1440, height: 900 }, locale });
+  const page = await browser.newPage({ viewport: opts.viewport ?? { width: 1440, height: 900 }, locale, ...(opts.reducedMotion ? { reducedMotion: 'reduce' as const } : {}) });
   pages.add(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -1541,25 +1541,27 @@ describe('the "you are here" guide', () => {
 });
 
 describe('no leaks when things are opened and closed again and again', () => {
+  // A leak is something left behind each time: a listener, a node, a marker. Those are counted exactly (no heap sizes, which
+  // wobble), so a few rounds are enough: one listener left per round is +4 over four rounds. The page asks for reduced motion,
+  // so the camera jumps instead of flying: the same code runs, without waiting for animations (slow with software WebGL on CI).
   it('markers, listeners and DOM nodes return to where they started', async () => {
-    const page = await open();
+    const page = await open('', NOW, undefined, 'ja-JP', { reducedMotion: true });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('HeapProfiler.enable');
     const counters = async () => {
-      await cdp.send('HeapProfiler.collectGarbage');
+      await cdp.send('HeapProfiler.collectGarbage'); // nodes that are gone are only uncounted once collected
       const c = (await cdp.send('Memory.getDOMCounters')) as { nodes: number; jsEventListeners: number };
-      const h = (await cdp.send('Runtime.getHeapUsage')) as { usedSize: number };
-      return { nodes: c.nodes, listeners: c.jsEventListeners, heap: h.usedSize };
+      return { nodes: c.nodes, listeners: c.jsEventListeners };
     };
     await page.context().grantPermissions(['geolocation']);
     await page.context().setGeolocation({ latitude: 35.18, longitude: 136.89 });
+    // Everything the panel opens and closes: a train (markers, 3D model, labels), near me (markers, a board), more rows, the filter,
+    // the time controls, the search.
     const cycle = async () => {
       await page.evaluate(() => (location.hash = '#trip=tokaido-down-1430'));
       await page.waitForSelector('#trip-card .trip');
-      await page.click('#back');
-      await page.evaluate(() => (window as any).__app.map.jumpTo({ zoom: 11, center: [137, 35.2] })); // labels above the trains
-      await page.waitForTimeout(150);
-      await page.evaluate(() => (window as any).__app.map.jumpTo({ zoom: 5.1 }));
+      await page.click('#back'); // still zoomed in: every train near the centre becomes a 3D model with a label
+      await page.evaluate(() => (window as any).__app.map.jumpTo({ zoom: 5.1 })); // out: models and labels are removed
       await page.click('#near-btn');
       await page.locator('.near-st').waitFor({ state: 'attached' });
       await page.click('#board-body [data-more]');
@@ -1572,22 +1574,21 @@ describe('no leaks when things are opened and closed again and again', () => {
       await page.fill('#search', '');
     };
     // The first rounds build caches and styles once; only growth that keeps going after that is a leak.
-    for (let i = 0; i < 6; i++) await cycle();
+    await cycle();
     const base = await counters();
-    for (let i = 0; i < 12; i++) await cycle();
+    for (let i = 0; i < 4; i++) await cycle();
     const mid = await counters();
-    for (let i = 0; i < 12; i++) await cycle();
+    for (let i = 0; i < 4; i++) await cycle();
     const end = await counters();
     expect(await page.locator('.maplibregl-marker').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__app.tagCount())).toBe(0);
     expect(await page.evaluate(() => (window as any).__app.stationLngLats().length)).toBe(0);
-    // Same number of rounds twice: a leak would add the same amount again each time.
-    expect(end.nodes - mid.nodes, `nodes ${base.nodes} -> ${mid.nodes} -> ${end.nodes}`).toBeLessThan(20);
-    expect(end.listeners - mid.listeners, `listeners ${base.listeners} -> ${mid.listeners} -> ${end.listeners}`).toBeLessThan(12);
-    expect(end.heap - mid.heap, `heap ${base.heap} -> ${mid.heap} -> ${end.heap}`).toBeLessThan(3.2 * 1024 * 1024);
+    // Same number of rounds twice: a leak adds the same again each time; what is drawn anew settles.
+    expect(end.listeners - mid.listeners, `listeners ${base.listeners} -> ${mid.listeners} -> ${end.listeners}`).toBeLessThan(3);
+    expect(end.nodes - mid.nodes, `nodes ${base.nodes} -> ${mid.nodes} -> ${end.nodes}`).toBeLessThan(10);
     expect(errorsOf(page)).toEqual([]);
     await page.close();
-  }, 400_000); // 30 rounds of real clicks (each opens a train, a board, the filter, the clock): CI runs it about 2.6 times slower than a laptop
+  }, 240_000); // ~15 s on a laptop; CI has been up to 6 times slower on this one
 });
 
 describe('base map look', () => {

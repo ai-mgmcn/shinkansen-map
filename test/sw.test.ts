@@ -56,10 +56,10 @@ describe('service worker', () => {
     expect(self.clients.claim).toHaveBeenCalled();
   });
 
-  it('treats the timetable, status and delays files of a separate data site like its own data (network first, offline copy)', async () => {
+  it('treats the timetable, network, status and delays files of a separate data site like its own data (network first, offline copy)', async () => {
     let online = true;
     const { run } = load({ fetchImpl: async () => { if (!online) throw new Error('offline'); return { ok: true, clone() { return this; }, body: 'fresh' }; } });
-    for (const u of ['https://data.example.pages.dev/timetable.json', 'https://data.example.pages.dev/pre-timetable.json', 'https://data.example.pages.dev/status.json', 'https://data.example.pages.dev/delays.json']) {
+    for (const u of ['timetable', 'pre-timetable', 'network', 'pre-network', 'status', 'delays'].map((n) => `https://data.example.pages.dev/${n}.json`)) {
       online = true;
       expect((await run(u)).body).toBe('fresh');
       online = false;

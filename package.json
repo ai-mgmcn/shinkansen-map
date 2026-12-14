@@ -27,8 +27,6 @@
     "preview": "vite preview",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "data:network": "tsx scripts/build-network.ts",
-    "data:timetable": "tsx scripts/build-timetable.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {

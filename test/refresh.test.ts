@@ -16,6 +16,10 @@ describe('needsReload', () => {
     expect(needsReload(tt('2026-12-10'), tt('2026-12-11'), '2026-12-10', '2026-12-10')).toBe(true);
     expect(needsReload(tt('2026-12-10', 'a'), tt('2026-12-10', 'b'), '2026-12-10', '2026-12-10')).toBe(true);
   });
+  it('is true when the same crawl is now published with another network', () => {
+    expect(needsReload({ ...tt('2026-12-10'), networkVersion: 'a' }, { ...tt('2026-12-10'), networkVersion: 'b' }, '2026-12-10', '2026-12-10')).toBe(true);
+    expect(needsReload({ ...tt('2026-12-10'), networkVersion: 'a' }, { ...tt('2026-12-10'), networkVersion: 'a' }, '2026-12-10', '2026-12-10')).toBe(false);
+  });
   it('a timetable without a date is compared as it is', () => {
     expect(needsReload({ updatedAt: 'a' }, { updatedAt: 'a' }, 'd', 'd')).toBe(false);
     expect(needsReload({ updatedAt: 'a' }, tt('2026-12-10', 'a'), 'd', 'd')).toBe(true);

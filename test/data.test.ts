@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  loadDelays, loadJson, loadNetwork, loadStatus, parseNetwork, parseStatus, parseTimetable, type FetchLike,
+  loadDelays, loadJson, loadStatus, pairProblem, parseNetwork, parseStatus, parseTimetable, type FetchLike,
 } from '../src/data';
 
 const goodNet = {
@@ -205,14 +205,38 @@ describe('parseStatus', () => {
   });
 });
 
+describe('the versions that tie a timetable to its network', () => {
+  it('are optional text', () => {
+    expect(parseNetwork({ ...goodNet, version: 'abc' }).version).toBe('abc');
+    expect(() => parseNetwork({ ...goodNet, version: 5 })).toThrow('version must be text');
+    expect(parseTimetable({ ...goodTT, networkVersion: 'abc' }).networkVersion).toBe('abc');
+    expect(() => parseTimetable({ ...goodTT, networkVersion: 5 })).toThrow('networkVersion must be text');
+  });
+});
+
+describe('pairProblem', () => {
+  const net = { ...clone(goodNet), version: 'v1' };
+  const train = (over: Record<string, unknown> = {}) => ({ id: 't', line: 'L', dir: 'down', name: 'T', stops: [{ station: 'A', arr: 0, dep: 1 }, { station: 'B', arr: 60, dep: 60 }], ...over });
+  const tt = (over: Record<string, unknown> = {}) => parseTimetable({ ...goodTT, trains: [train()], ...over });
+  it('is null for a timetable made with that network, and for one that names none but fits it', () => {
+    expect(pairProblem(tt({ networkVersion: 'v1' }), net)).toBeNull();
+    expect(pairProblem(tt(), net)).toBeNull();
+  });
+  it('refuses a timetable made with another network, or with one when the network has no version', () => {
+    expect(pairProblem(tt({ networkVersion: 'v2' }), net)).toBe('made with network v2, not v1');
+    expect(pairProblem(tt({ networkVersion: 'v2' }), clone(goodNet))).toBe('made with network v2, not one without a version');
+  });
+  it('refuses a train on a line the network does not have, or at a station that is not on its line', () => {
+    expect(pairProblem(tt({ trains: [train({ line: 'M' })] }), net)).toBe('t: the network has no line M');
+    expect(pairProblem(tt({ trains: [train({ stops: [{ station: 'A', arr: 0, dep: 0 }, { station: 'X', arr: 6, dep: 6 }] })] }), net)).toBe('t: X is not a station of L');
+  });
+  it('places a train on a through route by the route', () => {
+    const route = { ...clone(goodNet.lines[0]), id: 'L+M', members: ['L', 'M'], stations: [...clone(goodNet.lines[0]!.stations), { name: 'C', lng: 2, lat: 2, dist: 20 }] };
+    expect(pairProblem(tt({ trains: [train({ line: 'L+M', stops: [{ station: 'A', arr: 0, dep: 0 }, { station: 'C', arr: 6, dep: 6 }] })], routes: [route] }), net)).toBeNull();
+  });
+});
+
 describe('loaders', () => {
-  it('load and validate the network', async () => {
-    expect((await loadNetwork('/n', ok(goodNet))).source).toBe('osm');
-  });
-  it('propagate errors for the required files', async () => {
-    await expect(loadNetwork('/n', fail(500))).rejects.toThrow();
-    await expect(loadNetwork('/n', ok({}))).rejects.toThrow();
-  });
   it('loads a valid status', async () => {
     expect((await loadStatus('/s', ok(goodStatus))).lines).toHaveLength(1);
   });

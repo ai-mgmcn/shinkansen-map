@@ -1,4 +1,4 @@
-// Where a line runs in a tunnel or on a viaduct (see network/structures.ts), for drawing and for saying so in words.
+// Where a line runs in a tunnel or on a viaduct (the network gives each line's tunnel and viaduct ranges), for drawing and for saying so in words.
 import { cumulative, sliceByDistance, type LngLat } from './network/geo';
 import type { NetLine } from './types';
 

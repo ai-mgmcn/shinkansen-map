@@ -7,12 +7,12 @@ import './style.css';
 import { framed, samePad, viewPadding, type Pad } from './layout';
 import { SHOW_MAX_AGE_MIN, escapeHtml, formatClock, isStale, renderAlerts } from './alerts';
 import { trainFreeze } from './section';
-import { loadDelays, loadNetwork, loadStatus } from './data';
+import { loadDelays, loadStatus } from './data';
 import { createClock, MAX_SPEED } from './clock';
 import { effectiveDelay, loadLocalDelays, saveLocalDelay, shiftedSec, withSharedSuspensions, type RemoteDelays } from './delay';
 import { deviceToken, sectionLine, sendReport } from './report';
 import { timetableFreshness, trainsForDay } from './freshness';
-import { dataBaseUrl, jstDate, loadBestTimetable, type LoadedTimetable } from './timetable-source';
+import { dataBaseUrl, jstDate, loadBestPair, type LoadedData } from './timetable-source';
 import { REFRESH_EVERY_MS, needsReload, statusChanged } from './refresh';
 import { startupErrorHtml, startupLang } from './startup';
 import type { Network, StatusFile } from './types';
@@ -36,24 +36,20 @@ const base = import.meta.env.BASE_URL;
 
 // Where reports go (the shared backend). Not set = no reporting, and shared data comes from a file next to the site.
 const REPORT_URL = (import.meta.env.VITE_REPORT_URL as string | undefined) || '';
-// The daily data (timetable, status) may be published apart from the site: VITE_DATA_URL. The track geometry stays with the site.
+// The data (each timetable with its network, the status) is published apart from the site: VITE_DATA_URL (unset = the sample in data/).
 const dataBase = dataBaseUrl(import.meta.env.VITE_DATA_URL as string | undefined, base);
 const delaysUrl = REPORT_URL ? `${REPORT_URL.replace(/\/$/, '')}/delays.json` : `${dataBase}delays.json`;
 
-let network: Network, loadedFile: LoadedTimetable, status: StatusFile, initialRemote: RemoteDelays | null;
+let loadedFile: LoadedData, status: StatusFile, initialRemote: RemoteDelays | null;
 try {
-  [network, loadedFile, status, initialRemote] = await Promise.all([
-    loadNetwork(`${base}data/network.json`),
-    loadBestTimetable(dataBase, new Date()),
-    loadStatus(`${dataBase}status.json`),
-    loadDelays(delaysUrl),
-  ]);
+  [loadedFile, status, initialRemote] = await Promise.all([loadBestPair(dataBase, new Date()), loadStatus(`${dataBase}status.json`), loadDelays(delaysUrl)]);
 } catch (err) {
   // The data cannot be had at all (the data site is down, or there is no address for it): say so, in the visitor's language.
   document.body.insertAdjacentHTML('beforeend', startupErrorHtml(startupLang(localStorage.getItem(STORAGE_KEY), navigator.languages)));
   document.getElementById('startup-reload')?.addEventListener('click', () => location.reload());
   throw err;
 }
+const network: Network = loadedFile.network; // the network this timetable was made with
 const startDay = jstDate(new Date());
 
 const clock = createClock();
@@ -697,7 +693,7 @@ async function refreshData() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const [file, st] = await Promise.all([loadBestTimetable(dataBase, new Date()), loadStatus(`${dataBase}status.json`)]);
+    const [file, st] = await Promise.all([loadBestPair(dataBase, new Date()), loadStatus(`${dataBase}status.json`)]);
     if (needsReload(loadedFile.timetable, file.timetable, startDay, jstDate(new Date()))) {
       location.reload();
       return;

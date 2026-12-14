@@ -1,5 +1,5 @@
 // Offline support. Map tiles are never cached here; the only other origin handled is a separate data site, and only for its
-// timetable / status / delays files.
+// timetable / network / status / delays files.
 // - data files (data/*.json, or those files on the data site): network first, so a fresh timetable wins; the last copy is used when offline.
 // - everything else (page, scripts, styles): cached copy first, refreshed in the background.
 const CACHE = 'shinkansen-v1';
@@ -14,7 +14,7 @@ async function trim(cache) {
 /** A page is kept once whatever the query string (?utm=..., #hash-less shares): the same page, not one copy per link. */
 const keyOf = (req) => (req.mode === 'navigate' ? req.url.split('?')[0] : req);
 
-const DAILY = /\/(timetable|pre-timetable|status|delays)\.json$/;
+const DAILY = /\/(timetable|pre-timetable|network|pre-network|status|delays)\.json$/;
 const isData = (url) => (url.origin === self.location.origin ? /\/data\/[^/]+\.json$/ : DAILY).test(url.pathname);
 
 async function networkFirst(req) {

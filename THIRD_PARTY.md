@@ -4,7 +4,7 @@
 
 | What | From | Licence |
 |---|---|---|
-| Track and stations (`public/data/network.json`), tunnels and viaducts | OpenStreetMap contributors | [ODbL](https://opendatacommons.org/licenses/odbl/); keep the credit "© OpenStreetMap contributors" if you reuse it |
+| Track and stations (each `network.json`, also the sample in `public/data/`), tunnels and viaducts | OpenStreetMap contributors | [ODbL](https://opendatacommons.org/licenses/odbl/); keep the credit "© OpenStreetMap contributors" if you reuse it |
 | Map tiles and style | OpenFreeMap, built on OpenStreetMap data and OpenMapTiles | see [openfreemap.org](https://openfreemap.org) |
 
 The daily timetable and the line status shown on the page are not part of this repository and are **not for commercial use**.

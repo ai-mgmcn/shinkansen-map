@@ -48,18 +48,18 @@ Not available yet: shared delay / suspension reports from other users (there is 
 ```bash
 git clone https://github.com/ai-mgmcn/shinkansen-map.git && cd shinkansen-map
 npm install
-cp e2e/fixtures/timetable.json public/data/timetable.json   # a demo timetable, so there are trains to see (git-ignored)
-npm run dev                                                 # http://localhost:5173
+npm run dev            # http://localhost:5173, with the sample data in public/data/
 ```
 
-With the demo timetable the page says "Demo timetable, not the real one". Real daily files are read from the address in `VITE_DATA_URL`
-(see [Data files](#-data-files)).
+The repository has a sample pair in `public/data/`: a demo timetable and a network. The page then says "Demo timetable, not the
+real one". The real files are read from the address in `VITE_DATA_URL` (see [Data files](#-data-files)).
 
 ## 🧭 How the position works
 
-- **Track and stations** come from OpenStreetMap (`public/data/network.json`, © OpenStreetMap contributors, ODbL).
+- **Track and stations** come from OpenStreetMap (`network.json`, © OpenStreetMap contributors, ODbL). The network is
+  published with each timetable, so a new or seasonal station arrives with the day that needs it; this repo only displays it.
   Where OSM has a gap in the track the line is joined across it (a stretch the data really lacks, at most a kilometre,
-  is bridged with a short straight line); the build prints a warning for any leg it cannot follow along the track.
+  is bridged with a short straight line).
 - **Tunnels and viaducts** come from the same data (`tunnel` / `bridge` tags). OSM does not tag every viaduct, so a viaduct
   can be missing; a tunnel mark is reliable.
 - **The timetable** (`timetable.json`) is a statically generated timetable of one day. It is produced and checked
@@ -72,16 +72,19 @@ With the demo timetable the page says "Demo timetable, not the real one". Real d
 
 ## 📂 Data files
 
-The daily files are not in this repo. The page reads them from the address in `VITE_DATA_URL` at build time
-(unset = the `public/data/` folder next to the page, git-ignored, for local development). Formats: [`src/types.ts`](src/types.ts).
+The real files are not in this repo. The page reads them from the address in `VITE_DATA_URL` at build time
+(unset = the `public/data/` folder next to the page, which holds a sample pair for local runs and the tests; a build with
+`VITE_DATA_URL` leaves the sample out). Formats: [`src/types.ts`](src/types.ts).
 
 | File | What it is |
 |---|---|
-| `public/data/network.json` | OpenStreetMap track and stations (in this repo) |
-| `timetable.json` | The newest day's timetable, with through-train routes |
-| `pre-timetable.json` | The day before: the page uses whichever of the two is for today, and the other if one is broken |
+| `timetable.json` + `network.json` | The newest day's timetable (with through-train routes) and the network it was made with: track, stations, tunnels, viaducts |
+| `pre-timetable.json` + `pre-network.json` | The day before, with its network: the page uses whichever pair is for today, and the other if one is broken |
 | `status.json` | Line status |
 | `delays.json` | Optional: delays confirmed by several users (absent = none) |
+
+A timetable is shown only with the network it was made with: it names that network's version (`networkVersion`), and a timetable
+whose trains are not all on the network is not used.
 
 ## 🛠️ Commands
 
@@ -91,14 +94,9 @@ npm test               # unit tests
 npm run coverage       # coverage gate: 95% (src/main.ts is DOM glue and is excluded)
 npm run test:e2e       # browser tests in real Chrome (set CHROME_PATH if it is not the macOS default); CI runs them too
 npm run build          # type-check + production build into dist/
-
-node scripts/fetch-osm.mjs         # line geometry and stations: OSM -> data-raw/ (git-ignored)
-node scripts/fetch-structures.mjs  # which stretches are tunnels or viaducts: OSM -> data-raw/ (one request)
-npx tsx scripts/build-network.ts   # -> public/data/network.json (warns where the track data has a gap)
 ```
 
-The track is drawn from OpenStreetMap, so it is only as good as the data there. Pieces of track that stop a few metres short of
-each other are joined; a stretch the data really lacks (at most a kilometre) is bridged with a straight line, never a whole leg.
+The track is drawn from OpenStreetMap, so it is only as good as the data there: fixing the track in OpenStreetMap is the best fix.
 
 ## 🚢 Deploying
 
@@ -117,8 +115,8 @@ More docs: [`docs/crowd-delays.md`](docs/crowd-delays.md) (planned shared report
 
 The code is under the [MIT License](LICENSE).
 
-`public/data/network.json` (the track and stations) is derived from OpenStreetMap and stays under the
-[Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/), © OpenStreetMap contributors; keep that credit if you reuse it.
+The networks (`network.json`, the track and stations, including the sample in `public/data/`) are derived from OpenStreetMap and stay under the
+[Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/), © OpenStreetMap contributors; keep that credit if you reuse them.
 Map tiles and styles come from [OpenFreeMap](https://openfreemap.org) / OpenStreetMap and [MapLibre GL](https://maplibre.org) is BSD-licensed; their credits are shown on the page.
 More in [THIRD_PARTY.md](THIRD_PARTY.md). Livery colours are approximate and not checked against official specifications.
 

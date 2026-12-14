@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { LANGS, MESSAGES, parseAttrSpec, detectLang, getLang, isLang, lineName, lineShort, setLang, registerStations, stationName, tr, trainTitle } from '../src/i18n';
-import { chineseName, englishName, toSimplified } from '../src/network/zh';
 import { formatDuration } from '../src/trip';
 import type { NetLine } from '../src/types';
 import { fixtureLine } from './fixtures';
@@ -143,35 +142,6 @@ describe('formatDuration in each language', () => {
     expect(formatDuration(300)).toBe('5分钟');
     expect(formatDuration(20)).toBe('不足1分钟');
     expect(formatDuration(3900)).toBe('1小时05分钟');
-  });
-});
-
-describe('Chinese and English station names', () => {
-  it('converts Japanese characters to simplified ones', () => {
-    expect(toSimplified('新横浜')).toBe('新横滨');
-    expect(toSimplified('東広島')).toBe('东广岛');
-    expect(toSimplified('abc')).toBe('abc');
-  });
-  it('prefers the OpenStreetMap Chinese name, converted, without a trailing 站/駅', () => {
-    expect(chineseName('東京', '東京站')).toBe('东京');
-    expect(chineseName('東京', '东京')).toBe('东京');
-  });
-  it('converts the Japanese name when OSM has none', () => {
-    expect(chineseName('熱海')).toBe('热海');
-    expect(chineseName('広島駅')).toBe('广岛');
-  });
-  it('overrides names that contain kana', () => {
-    expect(chineseName('くりこま高原')).toBe('栗驹高原');
-    expect(chineseName('越前たけふ')).toBe('越前武生');
-  });
-  it('strips diacritics and the word Station from English names', () => {
-    expect(englishName('新大阪', 'Shin-Ōsaka')).toBe('Shin-Osaka');
-    expect(englishName('東京', 'Tōkyō Station')).toBe('Tokyo');
-    expect(englishName('京都', 'Kyoto')).toBe('Kyoto');
-  });
-  it('falls back to the Japanese name', () => {
-    expect(englishName('京都')).toBe('京都');
-    expect(englishName('京都', ' ')).toBe('京都');
   });
 });
 

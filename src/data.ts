@@ -33,6 +33,7 @@ export function parseNetwork(raw: unknown): Network {
   if (!isObj(raw)) throw new Error('network: not an object');
   if (typeof raw.source !== 'string') throw new Error('network: missing source');
   if (typeof raw.generatedAt !== 'string') throw new Error('network: missing generatedAt');
+  if (!optText(raw.version)) throw new Error('network: version must be text');
   if (!Array.isArray(raw.lines) || raw.lines.length === 0) throw new Error('network: lines must be a non-empty array');
 
   for (const l of raw.lines) {
@@ -71,6 +72,7 @@ export function parseTimetable(raw: unknown): Timetable {
   if (typeof raw.source !== 'string') throw new Error('timetable: missing source');
   if (typeof raw.updatedAt !== 'string') throw new Error('timetable: missing updatedAt');
   if (typeof raw.illustrative !== 'boolean') throw new Error('timetable: missing illustrative flag');
+  if (!optText(raw.networkVersion)) throw new Error('timetable: networkVersion must be text');
   if (!Array.isArray(raw.trains)) throw new Error('timetable: trains must be an array');
 
   for (const t of raw.trains) {
@@ -125,8 +127,21 @@ export function parseStatus(raw: unknown): StatusFile {
   return raw as unknown as StatusFile;
 }
 
-export async function loadNetwork(url: string, fetchFn?: FetchLike): Promise<Network> {
-  return parseNetwork(await loadJson(url, fetchFn));
+/**
+ * Why this timetable cannot be shown with this network, or null when it can. A timetable made with another network is not
+ * (it names the version it was made with); one that names none (older files) must fit: every train on a line or route of it,
+ * every stop a station of that line or route. A train the page cannot place would otherwise be drawn wrong or not at all.
+ */
+export function pairProblem(tt: Timetable, net: Network): string | null {
+  if (tt.networkVersion !== undefined && tt.networkVersion !== net.version) return `made with network ${tt.networkVersion}, not ${net.version ?? 'one without a version'}`;
+  const at = new Map([...net.lines, ...(tt.routes ?? [])].map((l) => [l.id, new Set(l.stations.map((s) => s.name))]));
+  for (const t of tt.trains) {
+    const names = at.get(t.line);
+    if (!names) return `${t.id}: the network has no line ${t.line}`;
+    const off = t.stops.find((s) => !names.has(s.station));
+    if (off) return `${t.id}: ${off.station} is not a station of ${t.line}`;
+  }
+  return null;
 }
 
 /** Status is optional: any failure degrades to an empty status instead of breaking the map. */

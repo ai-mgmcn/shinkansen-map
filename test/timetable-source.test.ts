@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { dataBaseUrl, jstDate, loadBestTimetable, timetableUrls } from '../src/timetable-source';
+import { dataBaseUrl, jstDate, loadBestPair, pairUrls } from '../src/timetable-source';
 import type { FetchLike } from '../src/data';
 
 const NOW = new Date('2026-11-25T15:30:00Z'); // 00:30 JST on the 26th
 const good = (date: string) => ({ source: 's', updatedAt: 'x', illustrative: false, date, trains: [] });
-const files = (m: Record<string, unknown>): FetchLike => async (url) => (url in m ? { ok: true, status: 200, json: async () => m[url] } : { ok: false, status: 404, json: async () => ({}) });
+const net = (version?: string, stations = ['A', 'B']) => ({
+  source: 'osm', generatedAt: '2026-01-01T00:00:00Z', ...(version ? { version } : {}),
+  lines: [{ id: 'L', name: 'N', nameEn: 'N', color: '#fff', length: 10, livery: { upper: '#fff', lower: '#fff', stripe: '#00f' }, path: [[0, 0], [1, 1]], stations: stations.map((name, i) => ({ name, lng: i, lat: i, dist: i * 10 })) }],
+});
+/** Both networks are there unless a test says otherwise: these tests are about which timetable is taken. */
+const NETS = { './data/network.json': net(), './data/pre-network.json': net() };
+const files = (m: Record<string, unknown>, nets: Record<string, unknown> = NETS): FetchLike => {
+  const all = { ...nets, ...m };
+  return async (url) => (url in all ? { ok: true, status: 200, json: async () => all[url] } : { ok: false, status: 404, json: async () => ({}) });
+};
+const loadBestTimetable = loadBestPair;
 
 describe('timetable files', () => {
   it('the day is the Japanese one', () => {
     expect(jstDate(NOW)).toBe('2026-11-26');
-    expect(timetableUrls('./data/')).toEqual(['./data/timetable.json', './data/pre-timetable.json']);
+    expect(pairUrls('./data/')).toEqual([{ timetable: './data/timetable.json', network: './data/network.json' }, { timetable: './data/pre-timetable.json', network: './data/pre-network.json' }]);
   });
   it("uses the one that is for today, by the date inside, whichever name it has", async () => {
     const a = await loadBestTimetable('./data/', NOW, files({ './data/timetable.json': good('2026-11-27'), './data/pre-timetable.json': good('2026-11-26') }));
@@ -51,7 +61,7 @@ describe('timetable files', () => {
   });
   it('a thrown non-Error is reported too, and with nothing usable it fails with the reasons', async () => {
     const f: FetchLike = async () => { throw 'offline'; };
-    await expect(loadBestTimetable('./data/', NOW, f)).rejects.toThrow(/no usable timetable.*offline/);
+    await expect(loadBestTimetable('./data/', NOW, f)).rejects.toThrow(/no usable timetable with its network.*offline/);
   });
 });
 
@@ -65,7 +75,42 @@ describe('where the data is read from', () => {
     expect(dataBaseUrl('https://data.example.pages.dev', '/')).toBe('https://data.example.pages.dev/');
     expect(dataBaseUrl(' https://data.example.pages.dev/ ', '/')).toBe('https://data.example.pages.dev/');
   });
-  it('the timetable files are looked for there', () => {
-    expect(timetableUrls('https://d.example/')).toEqual(['https://d.example/timetable.json', 'https://d.example/pre-timetable.json']);
+  it('the timetables and their networks are looked for there', () => {
+    expect(pairUrls('https://d.example/').flatMap((p) => [p.timetable, p.network])).toEqual(['https://d.example/timetable.json', 'https://d.example/network.json', 'https://d.example/pre-timetable.json', 'https://d.example/pre-network.json']);
+  });
+});
+
+describe('each timetable with its own network', () => {
+  const at = (date: string, networkVersion?: string, stops = ['A', 'B']) => ({ ...good(date), ...(networkVersion ? { networkVersion } : {}), trains: [{ id: `t${date}`, line: 'L', dir: 'down', name: 'T', stops: stops.map((station, i) => ({ station, arr: i * 60, dep: i * 60 })) }] });
+  it('takes the network of the same pair', async () => {
+    const r = await loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-26', 'v2'), './data/pre-timetable.json': at('2026-11-25', 'v1') }, { './data/network.json': net('v2'), './data/pre-network.json': net('v1') }));
+    expect([r.url, r.networkUrl, r.network.version]).toEqual(['./data/timetable.json', './data/network.json', 'v2']);
+    const pre = await loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-27', 'v2'), './data/pre-timetable.json': at('2026-11-26', 'v1') }, { './data/network.json': net('v2'), './data/pre-network.json': net('v1') }));
+    expect([pre.url, pre.networkUrl, pre.network.version]).toEqual(['./data/pre-timetable.json', './data/pre-network.json', 'v1']);
+  });
+  it('never shows a timetable with a network it was not made with: that pair is skipped, the other one used', async () => {
+    const r = await loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-26', 'v3'), './data/pre-timetable.json': at('2026-11-25', 'v1') }, { './data/network.json': net('v2'), './data/pre-network.json': net('v1') }));
+    expect(r.url).toBe('./data/pre-timetable.json');
+    expect(r.skipped.filter((s) => s.url === './data/timetable.json').map((s) => s.reason)).toEqual(['does not go with ./data/network.json: made with network v3, not v2', 'does not go with ./data/pre-network.json: made with network v3, not v1']);
+  });
+  it('uses the other network when its own is missing and it fits that one (a site from before networks were published)', async () => {
+    const r = await loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-27', 'v2'), './data/pre-timetable.json': at('2026-11-26') }, { './data/network.json': net('v2') }));
+    expect([r.url, r.networkUrl]).toEqual(['./data/pre-timetable.json', './data/network.json']);
+    expect(r.skipped.map((s) => s.url)).toContain('./data/pre-network.json');
+  });
+  it('a timetable with a stop its network lacks is not shown with it', async () => {
+    const r = await loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-26', undefined, ['A', 'X']), './data/pre-timetable.json': at('2026-11-25') }));
+    expect(r.url).toBe('./data/pre-timetable.json');
+    expect(r.skipped[0]!.reason).toBe('does not go with ./data/network.json: t2026-11-26: X is not a station of L');
+  });
+  it('fails, with the reasons, when no timetable has a network it goes with', async () => {
+    await expect(loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-26') }, {}))).rejects.toThrow(/no usable timetable with its network.*network\.json: Failed to load/);
+    await expect(loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-26', 'v9') }))).rejects.toThrow('made with network v9');
+  });
+  it('a broken network is skipped like a broken timetable', async () => {
+    const r = await loadBestPair('./data/', NOW, files({ './data/timetable.json': at('2026-11-26'), './data/pre-timetable.json': at('2026-11-25') }, { './data/network.json': { lines: 'no' }, './data/pre-network.json': net() }));
+    expect(r.timetable.date).toBe('2026-11-26'); // today's timetable, with the other network, which it fits
+    expect(r.networkUrl).toBe('./data/pre-network.json');
+    expect(r.skipped[0]).toMatchObject({ url: './data/network.json' });
   });
 });

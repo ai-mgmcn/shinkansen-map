@@ -18,50 +18,45 @@ Looking for something to work on? See [ROADMAP.md](ROADMAP.md); items marked �
 ```bash
 git clone <your fork> && cd shinkansen-map
 npm install                    # Node 22.12 or newer
-cp e2e/fixtures/timetable.json public/data/timetable.json   # a demo timetable so the page has trains (git-ignored)
-npm run dev            # http://localhost:5173
+npm run dev            # http://localhost:5173, with the sample data in public/data/
 npm test               # unit tests
 npm run coverage       # must pass: 95% gate
 npm run test:e2e       # browser tests in real Chrome (set CHROME_PATH if it is not the macOS default)
 npm run build          # type-check + production build
 ```
 
-The real daily files are not part of this repo. `public/data/timetable*.json`, `status.json` and `delays.json` are git-ignored; with
-the demo timetable above the page shows a "Demo timetable" notice. `VITE_DATA_URL` points a build at another place for the daily files.
+The real data files are not part of this repo. `public/data/` holds a sample pair (`timetable.json`, a demo timetable, and
+`network.json`) that `npm run dev` and the browser tests use; with it the page shows a "Demo timetable" notice. `VITE_DATA_URL` points
+a build at the real data (a build with it leaves the sample out). Real files for local development can go in `public/data-local/`
+(git-ignored): `VITE_DATA_URL=./data-local/ npm run dev`.
 
 ## Where things go
 
 | Change | Place | Test |
 |---|---|---|
 | Position of a train, stops, phases | `src/position.ts`, `src/train.ts`, `src/trip.ts` | `test/position.test.ts`, `test/train.test.ts`, `test/trip.test.ts` |
-| Track, stations, tunnels, viaducts | `src/network/*`, `scripts/build-network.ts`, `scripts/fetch-*.mjs` | `test/graph.test.ts`, `test/structures.test.ts` |
+| Distances along the track, through routes | `src/network/geo.ts`, `src/network/route.ts` | `test/geo.test.ts`, `test/route.test.ts` |
+| Drawing tunnels and viaducts | `src/structure.ts` | `test/structure.test.ts` |
 | What the panel shows (cards, notes, alerts) | `src/view.ts`, `src/alerts.ts` | `test/view.test.ts`, `test/alerts.test.ts` |
 | A station's departure board, the tappable stations | `src/board.ts` | `test/board.test.ts` |
 | Keeping keyboard focus when the panel is redrawn | `src/focus.ts` | `test/focus.test.ts` |
 | Text in the three languages | `src/i18n.ts` | `test/i18n.test.ts` |
 | Camera, panel layout | `src/layout.ts`, `src/follow.ts` | `test/layout.test.ts`, `test/follow.test.ts` |
-| Reading the daily files, reloading on a new day | `src/data.ts`, `src/timetable-source.ts`, `src/refresh.ts` | matching `test/*.test.ts` |
+| Reading the data files (each timetable with its network), reloading on a new day | `src/data.ts`, `src/timetable-source.ts`, `src/refresh.ts` | matching `test/*.test.ts` |
 | Wiring things to the page and the map | `src/main.ts` (thin glue, excluded from the coverage gate) | `e2e/app.e2e.test.ts` |
 
 Keep logic in small pure modules and keep `src/main.ts` as glue, so it can be unit tested.
 
 ### Track data
 
-`public/data/network.json` is built from OpenStreetMap (© OpenStreetMap contributors, ODbL):
+The network (track, stations, tunnels, viaducts; from OpenStreetMap, © OpenStreetMap contributors, ODbL) is not built in this repo: it
+is published with each timetable, and a new or seasonal station is added to it from OpenStreetMap when a timetable needs it. This repo
+displays whatever network comes with the timetable (`src/types.ts`, `Network`), and keeps a copy as the sample (`public/data/network.json`)
+for local runs and the tests; the sample is not updated with the real one. If track is wrong, fixing it in OpenStreetMap helps
+everybody and is the best fix.
 
-```bash
-node scripts/fetch-osm.mjs          # line geometry and stations -> data-raw/ (git-ignored)
-node scripts/fetch-structures.mjs   # tunnels and viaducts -> data-raw/
-npx tsx scripts/build-network.ts    # -> public/data/network.json; it warns about every leg it could not follow
-```
-
-Those scripts query the public Overpass API: run them rarely, once per change, and be polite. If track is wrong, fixing it in
-OpenStreetMap helps everybody and is usually the best fix.
-
-Each line in `src/network/lines.ts` comes from one OSM relation (`relationId`). A short spur that OSM has no relation for (the winter
-Echigo-Yuzawa - Gala-Yuzawa spur) lists its track ways instead (`wayIds`) and names the line it belongs to (`branchOf`): it looks and
-counts as that line in the panel, and trains run on through it. A station that appears in the timetable but not in the network stops
-the timetable from being published, so a new station or spur has to be added here first.
+A short spur that is run as part of a line (the winter Echigo-Yuzawa - Gala-Yuzawa spur) names that line (`branchOf`): it looks and
+counts as that line in the panel, and trains run on through it.
 
 ## Pull requests
 

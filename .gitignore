@@ -5,9 +5,11 @@ coverage
 .env
 data-raw
 
-# Daily data is served from a separate data site; a local run may write it here for development only.
-public/data/timetable.json
+# The real data is served from a separate data site. public/data/ holds only the sample pair (network.json + timetable.json) for
+# local runs and tests; real files for local development go to public/data-local/ (VITE_DATA_URL=./data-local/).
+public/data-local/
 public/data/timetable-*.json
+public/data/pre-*.json
 public/data/status.json
 public/data/delays.json
 .wrangler

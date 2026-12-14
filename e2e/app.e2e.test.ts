@@ -13,11 +13,12 @@ const CHROME = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Conte
 const NOW = new Date('2026-11-25T05:45:00Z');
 const LATER = new Date('2026-11-25T06:00:00Z'); // 15 minutes later
 
-// The tests run on a fixed timetable of their own (not the real one, which changes), plus one through train
-// (e2e/fixtures/through.json, made once from a converted timetable: Hakata -> Tokyo on Sanyo + Tokaido).
+// The tests run on the repository's sample data (public/data/: a fixed illustrative timetable and a network; not the real
+// data, which changes), plus one through train (e2e/fixtures/through.json, made once from a converted timetable: Hakata ->
+// Tokyo on Sanyo + Tokaido).
 export const THROUGH_ID = 'sanyo~+tokaido~-down-nozomi2-0720';
 function fixtureTimetable(): string {
-  const base = JSON.parse(readFileSync('e2e/fixtures/timetable.json', 'utf8')) as Timetable;
+  const base = JSON.parse(readFileSync('public/data/timetable.json', 'utf8')) as Timetable;
   const through = JSON.parse(readFileSync('e2e/fixtures/through.json', 'utf8')) as Pick<Timetable, 'trains' | 'routes'>;
   return JSON.stringify({ ...base, trains: [...base.trains, ...through.trains], routes: through.routes });
 }
@@ -81,6 +82,8 @@ async function open(path = '', at: Date | null = NOW, status?: StatusBody, local
   await page.route('**/delays.json', (r) => (opts.delays ? r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(opts.delays) }) : r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'no' })));
   // Never the real files: these tests bring their own timetable. No pre-timetable.json = the page uses timetable.json alone.
   await page.route('**/data/pre-timetable.json', (r) => (opts.pre !== undefined ? r.fulfill({ contentType: 'application/json', body: opts.pre }) : r.fulfill({ status: 404, body: 'no' })));
+  // The network is the sample's (public/data/network.json, served as it is); there is no fallback network, like on a first publish.
+  await page.route('**/data/pre-network.json', (r) => r.fulfill({ status: 404, body: 'no' }));
   const reports: Reports = [];
   (page as Page & { reports: Reports }).reports = reports;
   await page.route(`${REPORT_URL}/report`, async (r) => {
@@ -2001,7 +2004,7 @@ describe('the data on a separate site', () => {
   });
   afterAll(() => void server2?.kill());
 
-  it('reads the timetable and the status from there, and nothing daily from the page\'s own folder', async () => {
+  it('reads the timetable, its network and the status from there, and nothing from the page\'s own folder', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const asked: string[] = [];
     page.on('request', (r) => asked.push(r.url()));
@@ -2009,6 +2012,8 @@ describe('the data on a separate site', () => {
     await page.route(/tiles\.openfreemap\.org\/styles\//, (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#080b12' } }] }) }));
     await page.route(`${DATA}/timetable.json`, (r) => r.fulfill({ contentType: 'application/json', headers: cors, body: FIXTURE_TT }));
     await page.route(`${DATA}/pre-timetable.json`, (r) => r.fulfill({ status: 404, headers: cors, body: 'no' }));
+    await page.route(`${DATA}/network.json`, (r) => r.fulfill({ contentType: 'application/json', headers: cors, body: readFileSync('public/data/network.json', 'utf8') }));
+    await page.route(`${DATA}/pre-network.json`, (r) => r.fulfill({ status: 404, headers: cors, body: 'no' }));
     await page.route(`${DATA}/status.json`, (r) => r.fulfill({ contentType: 'application/json', headers: cors, body: JSON.stringify({ source: 'test', updatedAt: '2026-11-25T05:40:00Z', lines: [{ line: 'tokaido', kind: 'delay', detail: 'from the data site' }] }) }));
     await page.route(`${DATA}/delays.json`, (r) => r.fulfill({ status: 404, headers: cors, body: 'no' }));
     await page.clock.setFixedTime(NOW);
@@ -2019,7 +2024,8 @@ describe('the data on a separate site', () => {
     await expect.poll(() => page.locator('#disruption .alert-detail').textContent(), { timeout: 8000 }).toBe('from the data site'); // the status came from there too
     expect(asked.some((u) => u === `${DATA}/timetable.json`)).toBe(true);
     expect(asked.some((u) => u === `${DATA}/pre-timetable.json`)).toBe(true); // both files are read, and the one for today is used
-    expect(asked.filter((u) => u.startsWith(`http://localhost:${PORT2}/data/`)).map((u) => u.split('/data/')[1])).toEqual(['network.json']); // only the track geometry is the page's own
+    expect(asked.some((u) => u === `${DATA}/network.json`)).toBe(true); // the network the timetable was made with
+    expect(asked.filter((u) => u.startsWith(`http://localhost:${PORT2}/data/`))).toEqual([]); // the sample next to the page is not used
     expect(errors).toEqual([]);
     await page.close();
   });
@@ -2214,7 +2220,7 @@ describe('small things that were missing', () => {
 
 describe('tunnels and viaducts', () => {
   // Two neighbouring stations of the Tokaido line whose midpoint is inside a tunnel, and two whose midpoint is on a viaduct (from the
-  // real network file). A train between them is half way at the middle of its run: at NOW (14:45:00).
+  // sample network file, which is a real one). A train between them is half way at the middle of its run: at NOW (14:45:00).
   const net = JSON.parse(readFileSync('public/data/network.json', 'utf8')) as { lines: { id: string; stations: { name: string; dist: number }[]; tunnels?: [number, number][]; viaducts?: [number, number][] }[] };
   const tokaido = net.lines.find((l) => l.id === 'tokaido')!;
   const inside = (rs: [number, number][] | undefined, d: number) => (rs ?? []).some((r) => d >= r[0] && d <= r[1]);

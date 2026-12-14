@@ -1,6 +1,6 @@
 // Shared data contract. Whatever produces status.json must match StatusFile.
 
-/** Static geometry, built once from OpenStreetMap (© OpenStreetMap contributors, ODbL). */
+/** Track and stations, from OpenStreetMap (© OpenStreetMap contributors, ODbL), published with each timetable on the data site. */
 export interface NetStation {
   name: string; // Japanese name; also the key trains refer to
   nameEn?: string;
@@ -40,6 +40,8 @@ export interface NetLine {
 export interface Network {
   source: string;
   generatedAt: string; // ISO 8601
+  /** Fingerprint of the lines: a timetable names the version it was made with (Timetable.networkVersion). */
+  version?: string;
   lines: NetLine[];
 }
 
@@ -75,6 +77,8 @@ export interface Timetable {
   illustrative: boolean; // true = not a real timetable
   /** The day (YYYY-MM-DD, JST) this timetable is for; trains are placed by time of day, so it must be today. */
   date?: string;
+  /** The version of the network it was made with: it is shown only with that network (see pairProblem in data.ts). */
+  networkVersion?: string;
   trains: Train[];
   /** Through routes (virtual lines) that some trains run on. */
   routes?: NetLine[];

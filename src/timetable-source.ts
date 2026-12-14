@@ -1,54 +1,75 @@
-// Which timetable to load. The data site holds two files: `timetable.json` (the newest day) and `pre-timetable.json`
-// (the one before it). Both are read and the page uses the one that is for today (by the date inside, not by the name);
-// if neither is, the one closest to today (a stale day is then flagged by the freshness check). If one is missing or
-// broken the other still works.
-import { loadJson, parseTimetable, type FetchLike } from './data';
+// Which timetable to load, and with which network. The data site holds two pairs: `timetable.json` + `network.json` (the newest
+// day, and the track and stations it was made with) and `pre-timetable.json` + `pre-network.json` (the one before it). All four
+// are read; a timetable is used only with a network it goes with (its own, or the other one when its own is missing and it
+// fits that one), and of the usable pairs the one for today is taken (by the date inside, not by the name); if neither is,
+// the one closest to today (a stale day is then flagged by the freshness check). If one file is missing or broken, the
+// other pair still works.
+import { loadJson, pairProblem, parseNetwork, parseTimetable, type FetchLike } from './data';
 import { jstDate } from './jst';
-import type { Timetable } from './types';
+import type { Network, Timetable } from './types';
 
 export { jstDate };
 
 /**
- * Where the daily data files (timetables, status, shared delays) are read from: VITE_DATA_URL when the data is
- * published separately from the site, otherwise the `data/` folder next to the page. Always ends with a slash.
+ * Where the data files (timetables, networks, status, shared delays) are read from: VITE_DATA_URL when the data is
+ * published separately from the site, otherwise the `data/` folder next to the page (the sample of this repository).
+ * Always ends with a slash.
  */
 export function dataBaseUrl(env: string | undefined, siteBase: string): string {
   const e = (env ?? '').trim();
   return e ? (e.endsWith('/') ? e : `${e}/`) : `${siteBase}data/`;
 }
 
-/** The two files of the data site. `dataBase` is what dataBaseUrl returns. */
-export const timetableUrls = (dataBase: string): string[] => [`${dataBase}timetable.json`, `${dataBase}pre-timetable.json`];
+/** The two pairs of the data site, newest first. `dataBase` is what dataBaseUrl returns. */
+export const pairUrls = (dataBase: string): { timetable: string; network: string }[] => [
+  { timetable: `${dataBase}timetable.json`, network: `${dataBase}network.json` },
+  { timetable: `${dataBase}pre-timetable.json`, network: `${dataBase}pre-network.json` },
+];
 
-export interface LoadedTimetable {
+export interface LoadedData {
   timetable: Timetable;
+  network: Network;
   url: string;
-  /** Files that could not be used, with the reason (shown nowhere, but useful in the console). */
+  networkUrl: string;
+  /** Files (or pairs) that could not be used, with the reason (shown nowhere, but useful in the console). */
   skipped: { url: string; reason: string }[];
 }
 
 const DAY = 86_400_000;
 /** Whole days between the timetable's day and today (positive = the timetable is older). */
 const daysOld = (date: string | undefined, now: Date): number => (date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Math.round((Date.parse(jstDate(now)) - Date.parse(date)) / DAY) : Number.POSITIVE_INFINITY);
+const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export async function loadBestTimetable(dataBase: string, now: Date, fetchFn?: FetchLike): Promise<LoadedTimetable> {
-  const skipped: LoadedTimetable['skipped'] = [];
-  const ok: { timetable: Timetable; url: string }[] = [];
-  await Promise.all(
-    timetableUrls(dataBase).map(async (url) => {
-      try {
-        ok.push({ timetable: parseTimetable(await loadJson(url, fetchFn)), url });
-      } catch (err) {
-        skipped.push({ url, reason: err instanceof Error ? err.message : String(err) });
-      }
-    }),
-  );
-  if (ok.length === 0) throw new Error(`no usable timetable (${skipped.map((s) => `${s.url}: ${s.reason}`).join('; ')})`);
-  // Today's first; otherwise the nearest day, an older one before a newer one; on a tie, `timetable.json` before `pre-timetable.json`.
-  const urls = timetableUrls(dataBase);
-  const key = (c: { timetable: Timetable; url: string }): number[] => {
+export async function loadBestPair(dataBase: string, now: Date, fetchFn?: FetchLike): Promise<LoadedData> {
+  const slots = pairUrls(dataBase);
+  const skipped: LoadedData['skipped'] = [];
+  const read = async <T,>(url: string, parse: (raw: unknown) => T): Promise<T | null> => {
+    try {
+      return parse(await loadJson(url, fetchFn));
+    } catch (err) {
+      skipped.push({ url, reason: why(err) });
+      return null;
+    }
+  };
+  const [tts, nets] = await Promise.all([Promise.all(slots.map((s) => read(s.timetable, parseTimetable))), Promise.all(slots.map((s) => read(s.network, parseNetwork)))]);
+  const ok: Omit<LoadedData, 'skipped'>[] = [];
+  slots.forEach((s, i) => {
+    const timetable = tts[i];
+    if (!timetable) return;
+    // Its own network first; the other one only if its own cannot be had or does not fit, and the other really fits.
+    for (const j of [i, 1 - i]) {
+      const network = nets[j];
+      if (!network) continue;
+      const bad = pairProblem(timetable, network);
+      if (!bad) return void ok.push({ timetable, network, url: s.timetable, networkUrl: slots[j]!.network });
+      skipped.push({ url: s.timetable, reason: `does not go with ${slots[j]!.network}: ${bad}` });
+    }
+  });
+  if (ok.length === 0) throw new Error(`no usable timetable with its network (${skipped.map((s) => `${s.url}: ${s.reason}`).join('; ')})`);
+  // Today's first; otherwise the nearest day, an older one before a newer one; on a tie, the newest pair before the `pre-` one.
+  const key = (c: Omit<LoadedData, 'skipped'>): number[] => {
     const d = daysOld(c.timetable.date, now);
-    return [Math.abs(d), d < 0 ? 1 : 0, urls.indexOf(c.url)];
+    return [Math.abs(d), d < 0 ? 1 : 0, slots.findIndex((s) => s.timetable === c.url)];
   };
   ok.sort((a, b) => {
     const x = key(a);

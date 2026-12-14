@@ -23,15 +23,16 @@ The timetable and the line status are not part of the build. The page reads them
 
 | File | Content |
 |---|---|
-| `timetable.json` | The newest day's timetable |
-| `pre-timetable.json` | The day before (a fallback; optional) |
+| `timetable.json` + `network.json` | The newest day's timetable, and the network (track and stations) it was made with |
+| `pre-timetable.json` + `pre-network.json` | The day before, with its network (a fallback; optional) |
 | `status.json` | Line status (optional) |
 | `delays.json` | Delays confirmed by several users (optional; absent = none) |
 
 The formats are in `src/types.ts` and `docs/timetable-days.md`. The server that holds them must send
-`Access-Control-Allow-Origin: *` (it is a different origin from the page). A new day's data never needs a rebuild.
+`Access-Control-Allow-Origin: *` (it is a different origin from the page). A new day's data, or a new station in the network,
+never needs a rebuild.
 
-`public/data/network.json` (track and stations, from OpenStreetMap) is part of the site and changes rarely.
+`public/data/` in this repo is only a sample for local runs and the tests: a build with `VITE_DATA_URL` leaves it out.
 
 ## Build
 

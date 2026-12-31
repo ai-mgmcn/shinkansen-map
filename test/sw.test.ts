@@ -100,6 +100,15 @@ describe('service worker', () => {
     expect(store.size).toBe(0);
   });
 
+  it('data files: a 5xx response falls back to the cached copy when present', async () => {
+    const store = new Map([['https://app.test/data/status.json', res('cached')]]);
+    const failing = load({ store, fetchImpl: async () => ({ ok: false, status: 503, body: 'unavailable', clone() { return this; } }) });
+    expect((await failing.run('https://app.test/data/status.json')).body).toBe('cached');
+    const empty = load({ fetchImpl: async () => ({ ok: false, status: 503, body: 'unavailable', clone() { return this; } }) });
+    expect((await empty.run('https://app.test/data/status.json')).status).toBe(503);
+    expect(empty.store.size).toBe(0);
+  });
+
   it('other files: the cached copy is served at once and refreshed', async () => {
     const store = new Map([['https://app.test/assets/a.js', res('cached')]]);
     const { run } = load({ store, fetchImpl: async () => res('newer') });

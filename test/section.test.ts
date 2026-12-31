@@ -135,4 +135,25 @@ describe('trainFreeze', () => {
     const s = status([{ line: 'L2', kind: 'suspended', since: SINCE }]);
     expect(trainFreeze(s, through, st, NOW, nowSec).suspended).toBe(true);
   });
+  it('does not freeze a late train early or mis-order wrapped past-midnight freeze times', () => {
+    const statusAt = (at: string, lines: StatusFile['lines']): StatusFile => ({ source: 't', updatedAt: at, lines });
+    // Runs 23:30 (84600) -> 00:30 next day (88200). At C at 00:00 (86400), D at 00:15 (87300), E at 00:30 (88200).
+    const late: Train = { ...down, stops: [stop('A', 84600), stop('B', 85500), stop('C', 86400), stop('D', 87300), stop('E', 88200)] };
+    const beforeAt = '2026-11-25T14:45:00Z'; // 23:45 JST (85500)
+    const sLate = statusAt(beforeAt, [{ line: 'L', kind: 'suspended', from: 'D', to: 'E', since: '2026-11-25T14:40:00Z' }]); // 23:40 JST (85200) -> freezes at D (87300 => 900)
+    const rBeforeMidnight = trainFreeze(sLate, late, st, new Date(beforeAt), 85500);
+    expect(rBeforeMidnight.suspended).toBe(false);
+    expect(rBeforeMidnight.freezeAtSec).toBe(900);
+    const afterAt = '2026-11-25T15:20:00Z'; // 00:20 JST on 2026-11-26 (1200)
+    const sAfter = statusAt(afterAt, [{ line: 'L', kind: 'suspended', from: 'D', to: 'E', since: '2026-11-25T15:05:00Z' }]); // 00:05 JST on 2026-11-26 -> freezes at D (900)
+    const rAfterFreeze = trainFreeze(sAfter, late, st, new Date(afterAt), 1200);
+    expect(rAfterFreeze.suspended).toBe(true);
+    expect(rAfterFreeze.freezeAtSec).toBe(900);
+    // Two suspensions: B-C freezes at 85500 (23:45), D-E freezes at 900 (00:15 next day). B-C is earlier.
+    const sBoth = statusAt(beforeAt, [
+      { line: 'L', kind: 'suspended', from: 'D', to: 'E', since: '2026-11-25T14:40:00Z' },
+      { line: 'L', kind: 'suspended', from: 'B', to: 'C', since: '2026-11-25T14:40:00Z' },
+    ]);
+    expect(trainFreeze(sBoth, late, st, new Date(beforeAt), 85500).dis).toMatchObject({ from: 'B' });
+  });
 });

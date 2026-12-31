@@ -84,8 +84,9 @@ export function trainFreeze(status: StatusFile, train: Pick<Train, 'line' | 'lin
     .map((d) => ({ d, f: sectionFreeze(train as Train, stations, d, suspensionStartSec(d, now), nowSec) }))
     .filter((x) => x.f.affected);
   if (hits.length === 0) return { dis: all.find((d) => d.kind === 'delay'), suspended: false, freezeAtSec: null };
-  // An unknown start is the more cautious reading; otherwise the earliest stop wins.
-  const pick = hits.find((x) => x.f.freezeAtSec === null) ?? hits.sort((a, b) => a.f.freezeAtSec! - b.f.freezeAtSec!)[0]!;
+  // An unknown start is the more cautious reading; otherwise the earliest stop wins (in the train's own day frame).
+  const norm = (t: number) => normaliseNow(train as Train, t);
+  const pick = hits.find((x) => x.f.freezeAtSec === null) ?? hits.sort((a, b) => norm(a.f.freezeAtSec!) - norm(b.f.freezeAtSec!))[0]!;
   const f = pick.f.freezeAtSec;
-  return { dis: pick.d, suspended: f === null || f <= nowSec, freezeAtSec: f };
+  return { dis: pick.d, suspended: f === null || norm(f) <= norm(nowSec), freezeAtSec: f };
 }

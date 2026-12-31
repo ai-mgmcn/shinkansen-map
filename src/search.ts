@@ -1,6 +1,7 @@
 // Finding a train by name or number, and the next trains at a station. Pure logic.
 import { SERVICES } from './i18n';
 import { haversine } from './network/geo';
+import { normaliseNow } from './position';
 import type { NetLine, NetStation, Timetable, Train } from './types';
 
 /** Lower case, full-width to half-width, no spaces, no "号". */
@@ -65,7 +66,8 @@ export function searchTrains(trains: Train[], lineOf: (id: string) => NetLine | 
     }
     if (score === 0) continue;
 
-    const state = nowSec > last.arr ? 'finished' : nowSec >= first.dep ? 'running' : 'upcoming';
+    const t = normaliseNow(train, nowSec);
+    const state = t > last.arr ? 'finished' : t >= first.dep ? 'running' : 'upcoming';
     hits.push({ train, score, origin: first.station, dest: last.station, depSec: first.dep, endSec: last.arr, state });
   }
   const rank = { running: 0, upcoming: 1, finished: 2 } as const;
@@ -104,8 +106,10 @@ export function departuresAt(tt: Pick<Timetable, 'trains'>, station: string, now
   for (const train of tt.trains) {
     const i = train.stops.findIndex((s) => s.station === station);
     if (i < 0 || i === train.stops.length - 1) continue;
-    const dep = train.stops[i]!.dep;
-    if (dep < nowSec) continue;
+    const t = normaliseNow(train, nowSec);
+    const rawDep = train.stops[i]!.dep;
+    if (rawDep < t) continue;
+    const dep = rawDep - (t - nowSec);
     out.push({ train, dep, dest: train.stops[train.stops.length - 1]!.station });
   }
   out.sort((a, b) => a.dep - b.dep || a.train.id.localeCompare(b.train.id));

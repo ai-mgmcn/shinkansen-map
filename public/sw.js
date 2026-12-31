@@ -22,6 +22,10 @@ async function networkFirst(req) {
   try {
     const res = await fetch(req);
     if (res && res.ok) await cache.put(req, res.clone());
+    else if (res && res.status >= 500) {
+      const hit = await cache.match(req);
+      if (hit) return hit;
+    }
     return res;
   } catch (err) {
     const hit = await cache.match(req);

@@ -32,6 +32,12 @@ import { BASEMAP_KEY, basemapOf, nextBasemap, parseBasemap, type BasemapId } fro
 import { registerStations, LANGS, LANG_LABEL, STORAGE_KEY, detectLang, getLang, lineName, setLang, stationName, tr, trainTitle, type Lang } from './i18n';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const readStorage = (key: string): string | null => {
+  try { return localStorage.getItem(key); } catch { return null; }
+};
+const writeStorage = (key: string, value: string): void => {
+  try { localStorage.setItem(key, value); } catch { /* storage blocked or full */ }
+};
 const base = import.meta.env.BASE_URL;
 
 // Where reports go (the shared backend). Not set = no reporting, and shared data comes from a file next to the site.
@@ -45,7 +51,7 @@ try {
   [loadedFile, status, initialRemote] = await Promise.all([loadBestPair(dataBase, new Date()), loadStatus(`${dataBase}status.json`), loadDelays(delaysUrl)]);
 } catch (err) {
   // The data cannot be had at all (the data site is down, or there is no address for it): say so, in the visitor's language.
-  document.body.insertAdjacentHTML('beforeend', startupErrorHtml(startupLang(localStorage.getItem(STORAGE_KEY), navigator.languages)));
+  document.body.insertAdjacentHTML('beforeend', startupErrorHtml(startupLang(readStorage(STORAGE_KEY), navigator.languages)));
   document.getElementById('startup-reload')?.addEventListener('click', () => location.reload());
   throw err;
 }
@@ -95,7 +101,7 @@ const trains = new Map(timetable.trains.map((t) => [t.id, t]));
 const lineNames = () => new Map(network.lines.map((l) => [l.id, lineName(l)]));
 
 registerStations(network.lines);
-setLang(detectLang(localStorage.getItem(STORAGE_KEY), navigator.languages));
+setLang(detectLang(readStorage(STORAGE_KEY), navigator.languages));
 
 // What the panel shows: home (search, the line filter), one station's departures (board), or one train (trip).
 type View = 'home' | 'board' | 'trip';
@@ -119,7 +125,7 @@ function swapHtml(el: HTMLElement, html: string) {
 }
 const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection;
 
-let basemap: BasemapId = parseBasemap(localStorage.getItem(BASEMAP_KEY));
+let basemap: BasemapId = parseBasemap(readStorage(BASEMAP_KEY));
 document.documentElement.dataset.map = basemapOf(basemap).light ? 'light' : 'dark';
 
 const map = new maplibregl.Map({
@@ -136,6 +142,11 @@ map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bott
 syncMapPadding();
 new ResizeObserver(syncMapPadding).observe($('panel')); // the panel opens, folds, grows: the camera keeps clear of it
 window.addEventListener('resize', syncMapPadding);
+// Yield camera control when the user manually pans the map while following a train.
+map.on('dragstart', (e) => {
+  const follow = document.getElementById('follow') as HTMLInputElement | null;
+  if (e.originalEvent && state.trainId && follow?.checked) follow.checked = false;
+});
 
 // Test hook for the browser tests (stripped from production builds).
 if (import.meta.env.DEV) {
@@ -426,6 +437,7 @@ function selectTrain(id: string, updateHash: boolean) {
   focusLines();
   tick(); // fill the card now instead of waiting for the next second
   map.flyTo({ center: [start.lng, start.lat], zoom: MODEL_ZOOM + 0.6, pitch: 62, bearing: start.bearing, duration: motion(1600), ...clearOfPanel() });
+  lastFollow = Date.now(); // let the opening flight finish before follow-mode ticks take over
   collapseSheetOnPhone();
 }
 
@@ -660,7 +672,7 @@ $('lang').addEventListener('click', (e) => {
   const l = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')?.dataset.lang as Lang | undefined;
   if (!l || l === getLang()) return;
   setLang(l);
-  localStorage.setItem(STORAGE_KEY, l);
+  writeStorage(STORAGE_KEY, l);
   applyLang();
 });
 
@@ -672,8 +684,8 @@ $('delay-box').addEventListener('click', (e) => {
   const cur = delayOf(id).min;
   const next = step === 'reset' ? 0 : cur + Number(step);
   localDelays = saveLocalDelay(localStorage, new Date(), id, next);
-  // Resetting to zero must also override a shared delay, or the button would seem to do nothing.
-  if (step === 'reset' && delayOf(id).min !== 0) {
+  // Clearing to zero (via reset or stepping down) must also override a shared delay, or the button would seem to do nothing.
+  if ((step === 'reset' || next <= 0) && delayOf(id).min !== 0) {
     localDelays.set(id, 0);
   }
   lastDelayHtml = '';
@@ -940,7 +952,7 @@ function renderStyleButton() {
 }
 $('style-btn').addEventListener('click', () => {
   basemap = nextBasemap(basemap);
-  localStorage.setItem(BASEMAP_KEY, basemap);
+  writeStorage(BASEMAP_KEY, basemap);
   document.documentElement.dataset.map = basemapOf(basemap).light ? 'light' : 'dark';
   layersReady = false; // a new style starts empty: our lines, trains and route are added again once it has loaded
   map.once('style.load', initLayers);

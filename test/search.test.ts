@@ -99,6 +99,10 @@ describe('searchTrains', () => {
     const b = train('nozomi', '5', 5000, { id: 'a' });
     expect(searchTrains([a, b], lineOf, 'nozomi', 0).map((x) => x.train.id)).toEqual(['a', 'b']);
   });
+  it('marks a past-midnight train as running after 00:00', () => {
+    const late = train('nozomi', '99', 85200); // 23:40 -> ~01:53
+    expect(searchTrains([late], lineOf, 'nozomi99', 600)[0]!.state).toBe('running');
+  });
 });
 
 describe('nearestStations', () => {
@@ -147,6 +151,14 @@ describe('departuresAt', () => {
   it('defaults to eight', () => {
     const many = { trains: Array.from({ length: 12 }, (_, i) => train('k', String(i), 1000 + i, { id: `k${i}` })) };
     expect(departuresAt(many, '東京', 0)).toHaveLength(8);
+  });
+  it('handles past-midnight departures consistently', () => {
+    const late = train('nozomi', '99', 82000); // leaves Tokyo 22:46, Nagoya 87060 (00:11)
+    const morning = train('nozomi', '1', 16540); // leaves Tokyo 04:35, Nagoya 21600 (06:00)
+    const deps = departuresAt({ trains: [morning, late] }, '名古屋', 300);
+    expect(deps.map((d) => d.train.id)).toEqual(['nozomi99', 'nozomi1']);
+    expect(deps[0]!.dep).toBe(660);
+    expect(departuresAt({ trains: [late] }, '東京', 300)).toEqual([]);
   });
 });
 
